@@ -926,7 +926,7 @@ def _experiments_config(args: argparse.Namespace) -> Any:
 
 
 def _cmd_experiments_catalog(cfg: RunConfig | None, args: argparse.Namespace) -> int:
-    """Print the menu of recipes a note is allowed to propose, cheapest first."""
+    """Print the menu of recipes the queue can run, cheapest first."""
     experiments = _impl("msft.experiments")
     result = _jsonable(_func(experiments, "catalog")(_experiments_config(args)))
     _emit(args.as_json, result, _func(experiments, "format_catalog")(result))
@@ -934,7 +934,7 @@ def _cmd_experiments_catalog(cfg: RunConfig | None, args: argparse.Namespace) ->
 
 
 def _cmd_experiments_sync(cfg: RunConfig | None, args: argparse.Namespace) -> int:
-    """Turn a day's note frontmatter into queued jobs, validated against the catalog."""
+    """Report notes that still propose a recipe; queue the day's fallback, nothing else."""
     experiments = _impl("msft.experiments")
     result = _jsonable(
         _func(experiments, "sync")(
@@ -1857,7 +1857,7 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[exp],
         help="the costed experiment queue: catalog, sync, tick, report",
         description=(
-            "A recipe is a known-cost run from the catalog, and a note may only propose one "
+            "A recipe is a known-cost run from the catalog, and a queued row may only name one "
             "of them. `tick` starts at most --budget jobs, cheapest first, and starts "
             "nothing while the box already has a job running."
         ),
@@ -1866,11 +1866,13 @@ def build_parser() -> argparse.ArgumentParser:
         dest="experiments_command", metavar="ACTION", required=True
     )
     p_e_catalog = exp_sub.add_parser(
-        "catalog", parents=[exp], help="list the recipes a note is allowed to propose"
+        "catalog", parents=[exp], help="list the recipes the queue can run, cheapest first"
     )
     p_e_catalog.set_defaults(handler=_cmd_experiments_catalog)
     p_e_sync = exp_sub.add_parser(
-        "sync", parents=[exp], help="queue today's note proposals, validated and costed"
+        "sync",
+        parents=[exp],
+        help="report ignored note proposals; queue the day's fallback",
     )
     p_e_sync.add_argument("--date", metavar="YYYY-MM-DD", default=None, help="day of notes")
     p_e_sync.set_defaults(handler=_cmd_experiments_sync)

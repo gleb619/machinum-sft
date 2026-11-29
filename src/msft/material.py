@@ -3010,16 +3010,12 @@ tags: [<tags, comma separated>]
 published: <date or null>
 score: <the score from this pack>
 experiment: <one line, or none>
-experiment_job:          # OPTIONAL — omit the whole block when nothing is worth GPU time
-  recipe: <one recipe name from configs/experiments/catalog.yaml>
-  hypothesis: <one line: which result would change our mind>
 ---
 ```
 
-`experiment_job` is what the queue reads. `recipe` is an allow-list: only a name the
-catalog already costs will ever run — anything else is dropped, so an invented recipe is
-not a way to ask for a 12B job. `experiment:` stays the human sentence and is what
-`experiments.md` keeps.
+`experiment:` is the human sentence and is what `experiments.md` keeps. A proposal reaches
+the queue only as a board row, never from a note: an idea worth GPU time is filed as an
+`at kanban` row with a plan under `docs/plans/`, and a human decides whether it runs.
 
 Body sections, in this order and with these headings:
 
@@ -3263,14 +3259,14 @@ def _experiment(front: dict[str, Any]) -> str:
 
 
 def parse_experiment_job(front: dict[str, Any]) -> dict[str, str] | None:
-    """The optional `experiment_job:` block, as `{recipe, hypothesis}`; None when absent.
+    """The legacy `experiment_job:` block, as `{recipe, hypothesis}`; None when absent.
 
-    The catalog (`configs/experiments/catalog.yaml`) is the allow-list: a note may only name
-    a recipe the repository already prices, so a model writing a note cannot invent a GPU
-    job. Parsing is deliberately tolerant — a missing block is None, a block that is not a
-    mapping or has no usable `recipe` comes back with an empty recipe — because the caller
-    counters those cases and must never fail a whole distill over one note's frontmatter.
-    The prose `experiment:` line is untouched: it stays the human record.
+    Kept only so `sync` can count a note that still carries the block as `notes_ignored`:
+    notes no longer queue anything, and a proposal reaches the queue as a board row with a
+    plan under `docs/plans/`. Parsing stays deliberately tolerant — a missing block is None,
+    a block that is not a mapping or has no usable `recipe` comes back with an empty recipe —
+    because counting a leftover must never fail over one note's frontmatter. The prose
+    `experiment:` line is untouched.
     """
     raw = front.get("experiment_job")
     if raw is None:

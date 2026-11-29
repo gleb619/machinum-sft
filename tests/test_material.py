@@ -1398,6 +1398,14 @@ def test_pack_contains_brief_rules_schema_and_carries_a_body_past_8k(
     assert "обрезано" not in text, "nothing was cut, so no marker"
 
 
+def test_the_distill_prompt_no_longer_asks_for_a_note_proposal() -> None:
+    """A proposal is a board row with a plan; the note schema carries prose only."""
+    assert "experiment_job" not in material.PACK_SCHEMA
+    assert "experiment: <one line, or none>" in material.PACK_SCHEMA
+    assert "only as a board row, never from a note" in material.PACK_SCHEMA
+    assert "`experiments.md`" in material.PACK_SCHEMA
+
+
 def test_distill_dry_run_never_runs_at(
     cfg: material.MaterialCfg, monkeypatch: pytest.MonkeyPatch
 ) -> None:

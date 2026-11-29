@@ -1,21 +1,26 @@
-"""`msft experiments` — a durable, costed queue between the daily notes and the GPU box.
+"""`msft experiments` — a durable, costed queue that executes what the board has decided.
 
-The research loop already writes one prose `experiment:` per note, and nothing ran it: the
-proposals piled up in `docs/material/experiments.md` while the box sat idle. This module is
-the missing arrow — note → validated job → one run — with two rules that make it safe:
+The research loop writes one prose `experiment:` per note, and those are reading notes, not
+work orders. A proposal is an `at kanban` row with a plan file under `docs/plans/`, filed by
+a human; this module is the queue that turns an accepted recipe into exactly one GPU run.
+Two rules make that safe:
 
-- **A recipe is the unit of permission.** The distiller may only name a recipe that
-  `configs/experiments/catalog.yaml` already costs, with `est_minutes` taken from a measured
-  run. A model writing a note therefore cannot invent a 12B job: `sync` drops the name and
-  counts it instead of queueing it.
+- **A recipe is the unit of permission.** `configs/experiments/catalog.yaml` prices every run
+  with `est_minutes` from a measured job, and `add_job` refuses a name the catalog does not
+  carry, so a row cannot ask for an unpriced 12B job.
 - **One GPU job at a time, cheapest first.** Two trainings on one 16 GB card is an OOM, not
   a speed-up, so `tick` starts nothing while the box has a job in `running/`, and it takes
   the lowest `est_minutes` queued row before any dearer one. A weekday gets one job; the
   weekend drains the backlog.
 
+`sync` is not a second source of rows. A note that still carries a legacy `experiment_job:`
+frontmatter block is counted as `notes_ignored` and named on stderr; the only row `sync`
+itself can insert is the per-day `fallback:<day>` the catalog names, so the queue never
+fills with proposals nobody decided on.
+
 State is SQLite at `<material dir>/.state/experiments.db` — the row, not the box's log, is
-what says where a proposal stands. Every remote call sits behind a seam (`_signal`,
-`_job_state`, `_box_busy`, `_sleep`), so the tests run offline: no ssh, no docker, no net.
+what says where a job stands. Every remote call sits behind a seam (`_signal`, `_job_state`,
+`_box_busy`, `_sleep`), so the tests run offline: no ssh, no docker, no net.
 """
 
 from __future__ import annotations
@@ -89,7 +94,6 @@ CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, est_minutes, created_at);
 _TOP_KEYS = ("recipes", "fallback")
 _RECIPE_KEYS = ("kind", "config", "args", "est_minutes", "what")
 _RELATIVE_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
-_SECTION_RE = re.compile(r"(?m)^##\s+\S+\s+·\s+`([^`]+)`\s*$")
 
 
 class CatalogError(MsftError):
@@ -462,45 +466,14 @@ def _count(conn: sqlite3.Connection | None, status: str, day: str | None = None)
 # --- the note side --------------------------------------------------------
 
 
-def _prose_hypotheses(path: Path) -> dict[str, str]:
-    """`experiments.md` sections by note slug: the human sentence, used as a fallback.
-
-    The block's own `hypothesis` wins; this exists so a note that names a recipe but writes
-    no hypothesis still carries the sentence a reader will recognise.
-    """
-    if not path.is_file():
-        return {}
-    text = path.read_text(encoding="utf-8", errors="replace")
-    found: dict[str, str] = {}
-    for match in _SECTION_RE.finditer(text):
-        start = match.end()
-        following = text.find("\n## ", start)
-        body = text[start : following if following >= 0 else len(text)].strip()
-        first = body.splitlines()[0].strip() if body else ""
-        if first:
-            found[match.group(1)] = first[:HYPOTHESIS_LIMIT]
-    return found
-
-
-def _hypothesis(
-    block: dict[str, str], prose: dict[str, str], slug: str, front: dict[str, Any]
-) -> str:
-    """Block first, then `experiments.md`, then the note's prose `experiment:` line."""
-    for candidate in (block.get("hypothesis"), prose.get(slug), material._experiment(front)):
-        text = " ".join(str(candidate or "").split())
-        if text:
-            return text[:HYPOTHESIS_LIMIT]
-    return ""
-
-
 def sync(cfg: ExperimentsCfg, day: str | None = None, dry_run: bool = False) -> dict[str, Any]:
-    """Queue one job per note that names a catalog recipe; counters, never exceptions.
+    """Report notes that still propose a recipe; queue the day's fallback. Counters, no raises.
 
-    The note's `experiment_job.recipe` is the only structured input, and the catalog decides
-    whether it exists. A missing block, an unknown recipe or a malformed block is a counter
-    and a stderr line: one bad frontmatter must not stop a day's queue. `est_minutes` comes
-    from the catalog, never from the note — the note's number is a guess, the catalog's is a
-    measurement.
+    A research proposal is a board row with a plan file, not a note, so nothing a note says
+    becomes a queued job. A note that still carries the legacy `experiment_job:` block is
+    counted as `notes_ignored` and named on stderr with the command that would file it
+    properly; one bad frontmatter must not stop a day's queue. The only row this function can
+    insert is the catalog's `fallback:<day>`, once per day.
     """
     chosen = day or today()
     counters: dict[str, Any] = {
@@ -508,14 +481,13 @@ def sync(cfg: ExperimentsCfg, day: str | None = None, dry_run: bool = False) -> 
         "scanned": 0,
         "queued": 0,
         "duplicates": 0,
-        "unknown_recipe": 0,
+        "notes_ignored": 0,
         "dry_run": bool(dry_run),
     }
     folder = cfg.notes_dir / chosen
     notes = sorted(folder.glob("*.md")) if folder.is_dir() else []
     if not notes:
         _log(f"sync: no notes under {cfg.notes_dir / chosen}")
-    prose = _prose_hypotheses(cfg.material_dir / "experiments.md")
     pending: list[dict[str, Any]] = []
     for note in notes:
         counters["scanned"] += 1
@@ -523,32 +495,20 @@ def sync(cfg: ExperimentsCfg, day: str | None = None, dry_run: bool = False) -> 
         block = material.parse_experiment_job(front)
         if block is None:
             continue
+        counters["notes_ignored"] += 1
         slug = note.stem
-        recipe = cfg.recipes.get(block.get("recipe", ""))
-        if recipe is None:
-            counters["unknown_recipe"] += 1
-            _log(
-                f"sync: {slug}: recipe {block.get('recipe')!r} is not in {cfg.path.name}; "
-                "dropped (the catalog is the allow-list)"
-            )
-            continue
-        pending.append(
-            {
-                "origin": f"note:{slug}",
-                "recipe": recipe.name,
-                "kind": recipe.kind,
-                "config": recipe.config,
-                "args": list(recipe.args),
-                "est_minutes": recipe.est_minutes,
-                "hypothesis": _hypothesis(block, prose, slug, front),
-            }
+        recipe = block.get("recipe") or "(none)"
+        _log(
+            f"sync: {slug}: experiment_job recipe {recipe!r} ignored — notes no longer queue "
+            'rows; file a board row: at kanban add --title "<T>: …" '
+            f"--plan docs/plans/<T>-{slug}.md"
         )
 
     if not pending and cfg.fallback:
-        # A day whose notes proposed nothing runnable must not become a silent no-op — that is
-        # the failure this queue exists to end. The fallback is the cheapest known-good recipe,
-        # queued once per day (`fallback:<day>`), and its origin says plainly that no note asked
-        # for it, so the report cannot be mistaken for a research finding.
+        # The queue executes decisions; a day with no board row is a legitimate no-op for
+        # research but not for the box, so the catalog may name one cheapest known-good recipe
+        # as `fallback:<day>`. Its origin says plainly that no row asked for it, so the report
+        # cannot be mistaken for a research finding.
         recipe = cfg.recipes[cfg.fallback]
         pending.append(
             {
@@ -558,11 +518,11 @@ def sync(cfg: ExperimentsCfg, day: str | None = None, dry_run: bool = False) -> 
                 "config": recipe.config,
                 "args": list(recipe.args),
                 "est_minutes": recipe.est_minutes,
-                "hypothesis": "no note proposed a runnable recipe; the cheapest known-good run",
+                "hypothesis": "the cheapest known-good run; no board row asked for it",
             }
         )
         counters["fallback"] = 1
-        _log(f"sync: nothing runnable in {chosen}; falling back to {recipe.name}")
+        _log(f"sync: notes queue nothing; falling back to {recipe.name}")
 
     if dry_run:
         seen = _pairs_readonly(cfg.db_path)
@@ -1158,7 +1118,7 @@ def format_sync(payload: dict[str, Any]) -> str:
     return (
         f"experiments sync {payload.get('date')}: {payload.get('scanned', 0)} notes → "
         f"{payload.get('queued', 0)} queued, {payload.get('duplicates', 0)} duplicates, "
-        f"{payload.get('unknown_recipe', 0)} unknown recipe{suffix}"
+        f"{payload.get('notes_ignored', 0)} ignored (proposals live on the board){suffix}"
     )
 
 
@@ -1174,7 +1134,7 @@ def format_add(payload: dict[str, Any]) -> str:
 def format_list(payload: list[dict[str, Any]]) -> str:
     """The queue as a table; an empty queue says so instead of printing a bare header."""
     if not payload:
-        return "experiments queue: empty (msft experiments sync queues today's notes)"
+        return "experiments queue: empty (msft experiments sync only queues the day's fallback)"
     lines = [f"experiments queue ({len(payload)} rows):"]
     lines.extend("  " + _job_line(job) for job in payload)
     return "\n".join(lines)

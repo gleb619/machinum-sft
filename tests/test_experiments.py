@@ -251,10 +251,12 @@ def test_unknown_recipe_names_the_alternatives(cfg: experiments.ExperimentsCfg) 
         experiments.add_job("invented", cfg=cfg)
 
 
-# --- sync: notes -> queue -------------------------------------------------
+# --- sync: notes are prose, the board is the record -----------------------
 
 
-def test_sync_queues_once_then_dedupes(cfg: experiments.ExperimentsCfg) -> None:
+def test_sync_counts_note_proposals_and_queues_nothing(
+    cfg: experiments.ExperimentsCfg, capsys: pytest.CaptureFixture[str]
+) -> None:
     notes = cfg.notes_dir / DAY
     write_note(notes, "alpha", recipe="cheap", hypothesis="the split shrinks")
     write_note(notes, "beta", recipe="mid")
@@ -265,43 +267,41 @@ def test_sync_queues_once_then_dedupes(cfg: experiments.ExperimentsCfg) -> None:
     assert first == {
         "date": DAY,
         "scanned": 4,
-        "queued": 2,
+        "queued": 0,
         "duplicates": 0,
-        "unknown_recipe": 1,
+        "notes_ignored": 3,
         "dry_run": False,
     }
-    rows = experiments.list_jobs(cfg=cfg)
-    assert {row["recipe"] for row in rows} == {"cheap", "mid"}
-    origins = {row["origin"] for row in rows}
-    assert origins == {"note:alpha", "note:beta"}
+    assert experiments.list_jobs(cfg=cfg) == []
+    err = capsys.readouterr().err
+    for slug in ("alpha", "beta", "delta"):
+        assert slug in err
+    assert err.count("ignored") == 3, "one line per note that still carries experiment_job"
+    assert "gamma" not in err, "a note with no block is a plain scan, not a leftover"
 
     second = experiments.sync(cfg, day=DAY)
-    assert second["queued"] == 0
-    assert second["duplicates"] == 2
-    assert second["unknown_recipe"] == 1
-    assert len(experiments.list_jobs(cfg=cfg)) == 2
+    assert second == first
+    assert experiments.list_jobs(cfg=cfg) == []
 
 
-def test_sync_takes_the_cost_from_the_catalog(cfg: experiments.ExperimentsCfg) -> None:
-    """The note's own guess is ignored: `est_minutes` is what the scheduler sorts by."""
+def test_sync_takes_the_cost_from_the_catalog(
+    tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The queued row is the fallback, and its cost is the catalog's measurement."""
+    data = copy.deepcopy(CATALOG)
+    data["fallback"] = "cheap"
+    monkeypatch.setenv("MSFT_MATERIAL_DIR", str(tmp_path / "material"))
+    cfg = experiments.load_catalog(write_catalog(tmp_path, data), repo=repo)
     write_note(cfg.notes_dir / DAY, "alpha", recipe="cheap", prose="45 minutes of training")
     experiments.sync(cfg, day=DAY)
     row = experiments.list_jobs(cfg=cfg)[0]
+    assert row["origin"] == f"fallback:{DAY}"
     assert row["est_minutes"] == pytest.approx(0.1)
     assert row["kind"] == "data"
     assert row["config"] == "configs/cheap.yaml"
     assert row["args"] == []
     assert row["status"] == "queued"
     assert row["hypothesis"]
-
-
-def test_sync_uses_the_prose_section_as_a_fallback_hypothesis(
-    cfg: experiments.ExperimentsCfg,
-) -> None:
-    write_note(cfg.notes_dir / DAY, "alpha", recipe="cheap")
-    experiments.sync(cfg, day=DAY)
-    row = experiments.list_jobs(cfg=cfg)[0]
-    assert "try something cheap" in row["hypothesis"]
 
 
 def test_sync_counts_a_malformed_block_instead_of_raising(
@@ -314,14 +314,15 @@ def test_sync_counts_a_malformed_block_instead_of_raising(
     )
     counters = experiments.sync(cfg, day=DAY)
     assert counters["scanned"] == 2
-    assert counters["queued"] == 1
-    assert counters["unknown_recipe"] == 1
+    assert counters["queued"] == 0
+    assert counters["notes_ignored"] == 2
 
 
 def test_sync_dry_run_writes_nothing(cfg: experiments.ExperimentsCfg) -> None:
     write_note(cfg.notes_dir / DAY, "alpha", recipe="cheap")
     counters = experiments.sync(cfg, day=DAY, dry_run=True)
-    assert counters["queued"] == 1
+    assert counters["queued"] == 0
+    assert counters["notes_ignored"] == 1
     assert counters["dry_run"] is True
     assert not cfg.db_path.exists()
     assert experiments.list_jobs(cfg=cfg) == []
@@ -354,6 +355,24 @@ def test_sync_falls_back_to_the_cheapest_recipe_once_per_day(
     assert second["queued"] == 0
     assert second["duplicates"] == 1
     assert len(experiments.list_jobs(cfg=cfg)) == 1
+
+
+def test_a_note_with_a_recipe_never_creates_a_note_row(
+    tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Even a valid catalog recipe on a note is only counted: proposals are board rows."""
+    data = copy.deepcopy(CATALOG)
+    data["fallback"] = "cheap"
+    monkeypatch.setenv("MSFT_MATERIAL_DIR", str(tmp_path / "material"))
+    cfg = experiments.load_catalog(write_catalog(tmp_path, data), repo=repo)
+    write_note(cfg.notes_dir / DAY, "alpha", recipe="mid")
+
+    counters = experiments.sync(cfg, day=DAY)
+    assert counters["notes_ignored"] == 1
+    rows = experiments.list_jobs(cfg=cfg)
+    assert [row["recipe"] for row in rows] == ["cheap"], "the note's `mid` is not queued"
+    assert all(row["origin"].startswith("fallback:") for row in rows)
+    assert not any(row["origin"].startswith("note:") for row in rows)
 
 
 def test_a_catalog_without_a_fallback_queues_nothing(
