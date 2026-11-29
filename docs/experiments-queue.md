@@ -54,6 +54,12 @@ day** with `origin: fallback:<day>`; its row says in `origin` and `hypothesis` t
 asked for it, so a report can never read it as a research finding. Remove the key and an empty day
 stays empty.
 
+Since `sync` can insert nothing else, that row appears every day — including a day that also has a
+board row. `tick` starts the **cheapest** queued row first, so a 0.1-min `data-build` fallback runs
+before a dearer board recipe; the window's `--budget 0` drain runs both, but a one-job weekday
+ticket goes to the fallback and the board row waits for the next. That ordering is a policy
+question, not an accident: filed as board row T43.
+
 ## Why the catalog is an allow-list
 
 A queue that accepts free-form jobs is a queue a model can point at a 12B training run. The
