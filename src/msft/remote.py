@@ -741,18 +741,46 @@ def _running_jobs(host: str, repo: str) -> list[str]:
     return [line.strip() for line in out.splitlines() if line.strip()]
 
 
+def _shell_tokens(line: str) -> list[str]:
+    """Tokenize a shell command the way POSIX `sh` would; `#` stays an ordinary character."""
+    lexer = shlex.shlex(line, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    return list(lexer)
+
+
 def _tmux_script(session: str, command: str, timeout_s: int | None) -> str:
     """The bash script a session runs, written to a file so it is quoted exactly once.
 
     Building this inline means quoting a command that already contains quotes, and the second
     round turns `exec` into literal text. A file has no such problem: the single quotes below are
     just characters in it.
+
+    The inner command is handed to `sh` as arguments after its `-c` string (`exec "$@"`), never
+    pasted into it: `"$@"` does not re-tokenize, so an `--arg` holding a space or an apostrophe
+    reaches the container as the one argument it was. Pasting the joined command inside
+    `sh -c '…'` closes that quote at the argument's own apostrophe, `--execute` lands in `$0`, the
+    CLI prints its dry-run plan and exits 0 — a "started" session that never touched the GPU.
     """
     log, rc, _meta, _marker = _tmux_paths(session)
     pidfile = f"{TMUX_STATE_DIR}/{session}.pid"
-    inner = command.split(f" {CONTAINER} ", 1)[-1]  # `python -m msft <kind> …`
-    pid_prefix = f"echo $$ > {pidfile}; exec "
-    container = f"docker exec -i {CONTAINER} sh -c '{pid_prefix}{inner}'"
+    inner = _shell_tokens(command)
+    if CONTAINER in inner:
+        inner = inner[inner.index(CONTAINER) + 1 :]  # `python -m msft <kind> …`
+    pid_prefix = f'echo $$ > {pidfile}; exec "$@"'
+    container = (
+        f"docker exec -i {CONTAINER} sh -c {shlex.quote(pid_prefix)} sh {shlex.join(inner)}"
+    )
+    try:
+        carried = _shell_tokens(container)
+    except ValueError:  # the rendered line does not parse as a shell command at all
+        carried = []
+    if inner and carried[-len(inner) :] != inner:
+        raise MsftError(
+            "the tmux launcher lost an argument while quoting the command. A dropped --execute "
+            "makes the run a dry-run plan that exits 0, so the session reports `started` without "
+            "touching the GPU. Refusing to launch — report this bug."
+        )
     if timeout_s is not None:
         container = f"timeout --signal=TERM --kill-after=30 {timeout_s} {container}"
     return (

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import subprocess
 from datetime import UTC, datetime
@@ -704,7 +705,9 @@ def test_launch_tmux_plan_builds_a_parseable_command(
     # The written script is where the container command lives, and it must parse as bash.
     script = remote._tmux_script(SESSION, "docker exec -i msft-worker python -m msft train", None)
     assert "docker exec -i msft-worker sh -c 'echo $$ > " in script
-    assert "exec python -m msft train" in script
+    # The argv follows the `sh -c` string instead of being pasted into it: `"$@"` is the only
+    # thing inside the quotes, so no argument can close them.
+    assert 'exec "$@"\' sh python -m msft train' in script
     assert "< /dev/null" in script
     assert subprocess.run(["bash", "-n", "-c", script], check=False).returncode == 0
 
@@ -715,6 +718,72 @@ def test_launch_tmux_plan_builds_a_parseable_command(
     assert any("--follow" in hint for hint in result["hints"])
     assert "ServerAliveInterval=30" in result["argv"]
     assert "buildbox" not in json.dumps(result)
+
+
+NASTY_ARGS = ["--prompt=a b", "--say=it's", '--json={"k": "v v"}']
+
+
+def test_tmux_script_keeps_every_arg_as_one_token() -> None:
+    """An `--arg` holding a space or an apostrophe used to close the outer `sh -c '…'` quote: the
+    container received `--prompt=a` and `b --execute` as `$0`, the CLI printed its dry-run plan and
+    exited 0, and the launch reported a started job that never touched the GPU."""
+    command = remote.container_command("train", "configs/smoke.yaml", NASTY_ARGS, tty=True)
+    script = remote._tmux_script(SESSION, command, None)
+    line = next(row for row in script.splitlines() if row.startswith("docker"))
+    tokens = remote._shell_tokens(line)
+    argv = shlex.split(command)
+    inner = argv[argv.index("python") :]
+
+    assert tokens[: tokens.index("-c")] == ["docker", "exec", "-i", remote.CONTAINER, "sh"]
+    # The `-c` body is a constant: the arguments follow it as argv, never inside the quotes.
+    assert tokens[tokens.index("-c") + 1] == (
+        f'echo $$ > {remote.TMUX_STATE_DIR}/{SESSION}.pid; exec "$@"'
+    )
+    assert tokens[tokens.index("-c") + 2] == "sh"  # $0, so "$@" starts at the real command
+    assert tokens[tokens.index("-c") + 3 : tokens.index("<")] == inner
+    assert "--prompt=a b" in inner
+    assert inner[-1] == "--execute"
+
+
+def test_tmux_script_survives_a_real_shell_parse(tmp_path: Path) -> None:
+    """Re-tokenizing the line proves the outer bash; only running it proves `sh` expands `"$@"`
+    back into the same argv. `docker` drops its own prefix and execs, `python` records its argv."""
+    (tmp_path / remote.TMUX_STATE_DIR).mkdir(parents=True)
+    command = remote.container_command("train", "configs/smoke.yaml", NASTY_ARGS, tty=True)
+    script_path = tmp_path / f"{SESSION}.sh"
+    script_path.write_text(remote._tmux_script(SESSION, command, None), encoding="utf-8")
+
+    seen = tmp_path / "argv.txt"
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "docker").write_text('#!/bin/sh\nshift 3\nexec "$@"\n', encoding="utf-8")
+    (bindir / "python").write_text(
+        f"#!/bin/sh\nprintf '%s\\n' \"$@\" >> {shlex.quote(str(seen))}\n", encoding="utf-8"
+    )
+    for shim in bindir.iterdir():
+        shim.chmod(0o755)
+    env = dict(os.environ, PATH=f"{bindir}{os.pathsep}{os.environ['PATH']}")
+
+    result = subprocess.run(["bash", str(script_path)], cwd=tmp_path, env=env, check=False)
+
+    assert result.returncode == 0
+    argv = shlex.split(command)
+    assert seen.read_text(encoding="utf-8").splitlines() == argv[argv.index("python") + 1 :]
+    rc = (tmp_path / remote.TMUX_STATE_DIR / f"{SESSION}.rc").read_text(encoding="utf-8")
+    assert rc == "0\n"
+
+
+def test_tmux_script_refuses_a_quote_that_loses_an_argument(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The guard: quoting that cannot carry every argument must abort the launch rather than start
+    a session that dry-runs, exits 0 and reports `started`."""
+    command = "docker exec -i msft-worker python -m msft train " + shlex.join(NASTY_ARGS[:2])
+    command += " --execute"
+    monkeypatch.setattr(shlex, "join", lambda tokens: " ".join(tokens))
+
+    with pytest.raises(remote.MsftError, match="lost an argument"):
+        remote._tmux_script(SESSION, command, None)
 
 
 def test_launch_tmux_timeout_prefix_only_with_timeout(

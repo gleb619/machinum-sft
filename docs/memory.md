@@ -142,6 +142,13 @@ into `.worker/tmux/<session>.pid` — C-c has no tty to forward to. The session 
 script file uploaded with base64: quoting a command that already contains quotes turns `exec` into
 literal text.
 
+**Pasting a joined command into `sh -c '…'` is a second quoting round, and it fails quietly.** The
+tmux script kept doing that for the job command, so `--arg '--prompt=a b'` closed the outer quote:
+the container ran `--prompt=a`, got `b --execute` as `$0`, printed its dry-run plan and exited 0 —
+`launch_tmux` reported `started` and the GPU slot was wasted. The arguments now follow the `-c`
+string (`sh -c 'echo $$ > pid; exec "$@"' sh <args>`), which never re-tokenizes, and `_tmux_script`
+re-parses its own rendering and refuses to launch when an argument does not survive it (T39).
+
 **`repo_dir` in `configs/worker.local.yaml` is relative on purpose.** `cd WORKSPACE/machinum-sft`
 resolves against whatever directory the ssh shell starts in, so every remote command died with "No
 such file or directory" while the repo sat in the home directory. `remote_path()` anchors a
