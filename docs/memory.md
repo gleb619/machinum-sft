@@ -327,6 +327,13 @@ vs 2,631,771,680 B (Q4_K_S), +6.4 % tok/s, chrF 67.4 vs 70.7, one hard schema mi
 box-driving runs prefer codex, and check for a written file after ~5 min before waiting out the
 watchdog.
 
+**`at` refuses to start above load 20, and that is the shared host's load, not yours.** On
+2026-11-29 09:53 a planner dispatch exited `refusing to start: system load 21.6 > 20.0
+(AT_MAX_LOAD_PER_CPU)` while other projects' node/vitest runs held the 8-CPU host; six minutes
+later the load was 7.44 and the same command started. Treat it as a safety guard: retry in-tick
+(30 s between tries), never `AT_SAFETY=off` and never start work under `MSFT_ALLOW_CPU=1` to get
+past it.
+
 **`at loop` has no external supervisor and self-pauses.** The daemon died at 09:19 and nothing
 fired for 2.5 h; after three idle ticks the keeper paused itself (T18). `pgrep -f 'at serve
 --daemon'` and `at loop list` are the first checks on a quiet day; cron is not available to this

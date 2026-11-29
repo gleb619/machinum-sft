@@ -67,12 +67,34 @@ Substitute these wherever the prompt says `<TEST>` / `<GATE>` / `<PLAN>`:
   failures, but never silently — register each as a board row.
 - Reports are terse and in English; the journal carries the detail.
 
+## Self-heal — a tick never parks solvable work
+
+A tick must leave at least one state transition behind (a status change, a route, a dispatch, a
+commit). Waiting is not a state. Before ⏸ or STOP, spend one self-heal pass on the task in front
+of you:
+
+| Symptom | Fix in this tick |
+| --- | --- |
+| plan missing, placeholder `<one action…>` steps, no `Planned`, no keywords | create the skeleton, insert keywords, dispatch the planner **now** (PREPARE already prescribes it — do not defer to the next tick) |
+| `at` refuses with `system load N > 20.0` | retry in-tick: up to 6 tries, 30 s apart (~3 min); if still refused, journal the last load and end the tick — the next tick retries |
+| row blocked by evidence that no longer reproduces | re-run the row's own command; clean → `at kanban status <ID> Backlog` |
+| row blocked by a mechanical cause in this repo (stale lock, dead job entry, missing file) | remove the cause, then unblock the row |
+| row targets another repo | route it in-tick (`at kanban add --repo <path> …` on that board), then block the row here naming the new ID — never leave it unattributed |
+| row needs the GPU box | route to `docs/experiments-loop.md`, block here (rule above) |
+| row needs an owner decision | block it with the decision in one line, then pick the next executable task — the tick continues |
+| compose job died mid-task / branch unmerged | retry the exact RUN once (REVIEW); a second exit → fix the stated cause before a third |
+| `at compose jobs` shows a stale `running` row with no process | `at compose stop <name>` (no `--force`), verify, then continue |
+
+A refusal is self-healable unless it is a safety guard or an owner decision. Never override a
+safety guard (`AT_SAFETY=off`, `AT_MAX_LOAD_PER_CPU`) to get a job started — same reason as
+`MSFT_ALLOW_CPU=1`: the guard is reporting a real machine state, not an inconvenience.
+
 ## State machine
 
 ```
 CHECK ─► LINT ─► POLL ─► PREPARE ─► RUN ─► REVIEW ─► REPORT ─► ⏸
-  │ job running  │ violations │ drained
-  ▼ ⏸ one line   ▼ STOP       ▼ STOP
+  │ job running  │ violations │ drained │ refused / died
+  ▼ ⏸ one line   ▼ STOP       ▼ STOP    ▼ HEAL (one pass, in-tick) ─► PREPARE | POLL
 ```
 
 ### State: CHECK
@@ -113,7 +135,10 @@ at kanban show <ID> --with-plan
   (`at kanban add --id <ID> --plan docs/plans/<slug>.md`), then dispatch a planner detached:
   `at -t 1 -p "Fill docs/plans/<slug>.md from the board row <ID> of docs/kanban.md: Keywords, Goal,
   Steps as checkboxes, Done when with a command and its expected output, Planned >= 2m per step.
-  Do not commit. Report the file path."` and ⏸ end the tick. Next tick re-checks.
+  Do not commit. Report the file path."` and ⏸ end the tick. Next tick re-checks. If `at` refuses
+  (load guard, agent unavailable), do the self-heal retry **in this tick** — the dispatch attempt
+  is this tick's action; ending the tick on the first refusal is the bug this section exists to
+  prevent.
 - Keywords weak or absent → `at kanban add --id <ID> --keywords "sym1, path/to/file.py, concept"`
   (existing keywords are never rewritten; missing ones are inserted).
 - `Planned` present → `at kanban estimate <ID>` (writes `Estimated`; never edit it by hand).
@@ -135,6 +160,19 @@ runs the gate → merges into `main` → claims the next. The next tick enters *
 
 Never add `--parallel`: one card, one checkout, one gate. Never pass `--plan-then-do` unless a
 task's plan is genuinely contested — it triples the agent runs.
+
+### State: HEAL
+
+Entered when a dispatch, a RUN or a REVIEW step was refused or died and the cause is on this
+machine, not the owner's. One pass, in-tick, then re-enter the state that failed:
+
+1. Name the cause from the error string (load, lock, stale job entry, missing skeleton, housekeeping
+   guard). The § Self-heal table gives the fix per symptom.
+2. Apply the fix (unblock, route, retry with `sleep 30` between tries, `at compose stop` a stale
+   row).
+3. Re-enter PREPARE or RUN exactly once. Still refused after the retry window → journal the last
+   error verbatim and ⏸; the next tick starts at CHECK and retries. Never leave a tick with zero
+   transitions when any fix was available.
 
 ### State: REVIEW
 
@@ -205,6 +243,10 @@ loops are the feeders).
 - At most three tasks per job (`--max-tasks 3`) and `--stop-on-fail`, so the first red gate halts
   the batch instead of burning the day.
 - `at compose stop loop` finishes the in-flight task and stops (resumable); `--force` kills now.
+- `at` refuses every dispatch while the 1-minute load average is above `AT_MAX_LOAD_PER_CPU`
+  (default 20.0): `refusing to start: system load 21.6 > 20.0`. Measured 2026-11-29 on the 8-CPU
+  workspace host with other projects' node/vitest running. This is a safety guard — retry per
+  § Self-heal, never `AT_SAFETY=off`.
 - `scripts/at-safe.sh` does not exist in this repo; one job at a time is the concurrency rule.
   `AT_MAX_CONCURRENT` stays at 6 as headroom for other projects, not so this loop can parallelise.
 - Without an agent watching: `at compose --loop --worktree --merge --follow 60 --max-tasks 20
