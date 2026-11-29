@@ -69,6 +69,12 @@ def ggufs(
         verify.f16_gguf(cfg).write_bytes(magic + b"f" * f16_payload)
 
 
+def sized_ggufs(cfg: RunConfig, ratio: float, *, f16_payload: int = 200) -> None:
+    """Write an f16 source and a GGUF whose size sits at `ratio` of it."""
+    f16_bytes = f16_payload + len(b"GGUF")
+    ggufs(cfg, f16_payload=f16_payload, gguf_payload=round(f16_bytes * ratio) - len(b"GGUF"))
+
+
 def by_name(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Index checks by name."""
     return {check["name"]: check for check in result["checks"]}
@@ -177,16 +183,101 @@ def test_gguf_outside_the_merged_weight_band_fails(
 def test_gguf_ratio_outside_the_band_fails(
     cfg: RunConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    cfg.quantize.method = "q4_k_s"
     monkeypatch.setenv("HF_HUB_CACHE", str(base_cache(tmp_path)))
     merged(cfg)
-    ggufs(cfg, gguf_payload=146, f16_payload=146)  # 100 %, a copy, not a Q4_K_S
+    ggufs(cfg, gguf_payload=146, f16_payload=146)  # 100 %, a copy, not a q4_k_s
     monkeypatch.setattr(verify, "tokenizer_loads", lambda path: (True, "ok"))
 
     check = by_name(verify.run(cfg))["gguf"]
 
     assert check["passed"] is False
     assert "100.0%" in check["detail"]
-    assert "25 % and 45 %" in check["detail"]
+    assert "q4_k_s lands between 25 % and 45 %" in check["detail"]
+
+
+BAND_IN = [
+    ("q4_k_s", 0.40),
+    ("q5_k_m", 0.45),
+    ("q6_k", 0.55),
+    ("q8_0", 0.55),
+    ("f16", 1.00),
+    ("copy", 1.00),
+]
+BAND_OUT = [
+    ("q4_k_s", 0.55),
+    ("q5_k_m", 0.60),
+    ("q6_k", 0.75),
+    ("q8_0", 0.40),
+    ("f16", 0.75),
+    ("copy", 0.55),
+]
+
+
+@pytest.mark.parametrize(("method", "ratio"), BAND_IN)
+def test_a_size_inside_its_method_band_verifies_ok(
+    cfg: RunConfig,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    ratio: float,
+) -> None:
+    """The definition-of-done line must accept a correct q8_0 or f16, not only a Q4."""
+    monkeypatch.setenv("HF_HUB_CACHE", str(base_cache(tmp_path)))
+    merged(cfg)
+    cfg.quantize.method = method
+    sized_ggufs(cfg, ratio)
+    monkeypatch.setattr(verify, "tokenizer_loads", lambda path: (True, "ok"))
+
+    result = verify.run(cfg)
+
+    assert result["failures"] == []
+    assert result["ok"] is True
+    assert result["sizes"]["ratio"] == pytest.approx(ratio, abs=0.01)
+
+
+@pytest.mark.parametrize(("method", "ratio"), BAND_OUT)
+def test_a_size_outside_its_method_band_names_the_method(
+    cfg: RunConfig,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    ratio: float,
+) -> None:
+    """A q4-shaped file under a q8_0 config fails just as a q8-shaped file used to fail under Q4."""
+    monkeypatch.setenv("HF_HUB_CACHE", str(base_cache(tmp_path)))
+    merged(cfg)
+    cfg.quantize.method = method
+    sized_ggufs(cfg, ratio)
+    monkeypatch.setattr(verify, "tokenizer_loads", lambda path: (True, "ok"))
+
+    check = by_name(verify.run(cfg))["gguf"]
+
+    assert check["passed"] is False
+    assert f"{method} lands between" in check["detail"]
+
+
+@pytest.mark.parametrize("method", ["q2_k", "iq3_xxs", ""])
+def test_an_unlisted_method_keeps_the_q4_band_and_its_wording(
+    cfg: RunConfig,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+) -> None:
+    """No band was measured for these families, so they keep the old Q4 verdict and message."""
+    monkeypatch.setenv("HF_HUB_CACHE", str(base_cache(tmp_path)))
+    merged(cfg)
+    cfg.quantize.method = method
+    sized_ggufs(cfg, 0.30)
+    monkeypatch.setattr(verify, "tokenizer_loads", lambda path: (True, "ok"))
+
+    assert verify.run(cfg)["ok"] is True
+
+    sized_ggufs(cfg, 0.55)
+    check = by_name(verify.run(cfg))["gguf"]
+
+    assert check["passed"] is False
+    assert check["detail"].endswith("; Q4_K_S lands between 25 % and 45 %")
 
 
 def test_gguf_must_start_with_the_gguf_magic(

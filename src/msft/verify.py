@@ -22,6 +22,19 @@ RATIO_MIN = 0.25
 RATIO_MAX = 0.45
 MERGED_BAND_MIN = 0.15
 MERGED_BAND_MAX = 0.65
+FULL_WEIGHT_BAND = (0.90, 1.15)
+# Keyed by quantisation family, because config.py accepts every llama.cpp type: a q8_0 that
+# really is 55 % of its f16 source is a correct artifact, and one Q4 band calls it a failure.
+METHOD_BANDS: dict[str, tuple[float, float]] = {
+    "q4": (RATIO_MIN, RATIO_MAX),
+    "q5": (0.30, 0.50),
+    "q6": (0.40, 0.60),
+    "q8": (0.45, 0.65),
+    "f16": FULL_WEIGHT_BAND,
+    "bf16": FULL_WEIGHT_BAND,
+    "f32": FULL_WEIGHT_BAND,
+    "copy": FULL_WEIGHT_BAND,
+}
 GGUF_MAGIC = b"GGUF"
 CONFIG_KEYS = ("model_type", "hidden_size", "num_hidden_layers", "vocab_size")
 
@@ -236,6 +249,21 @@ def _gguf_magic(path: Path) -> bytes:
         return b""
 
 
+def _ratio_band(method: str | None) -> tuple[str | None, tuple[float, float]]:
+    """The method to name in a report and the gguf/f16 band it is allowed, for one method.
+
+    The denominator never changes shape — ``convert_hf_to_gguf.py`` is always run with
+    ``--outtype f16`` — so the band is a property of the method alone. Returns a None method
+    for anything unlisted (q2_k, iq*), which keeps the Q4 band and its old wording.
+    """
+    key = (method or "").strip().lower()
+    family = key[:2] if key.startswith("q") else key
+    band = METHOD_BANDS.get(family)
+    if band is None:
+        return None, (RATIO_MIN, RATIO_MAX)
+    return key, band
+
+
 def _check_gguf(cfg: RunConfig) -> tuple[dict[str, Any], dict[str, Any]]:
     """One check plus the size table row for the quantised GGUF and its f16 source."""
     gguf = output_gguf(cfg)
@@ -245,6 +273,7 @@ def _check_gguf(cfg: RunConfig) -> tuple[dict[str, Any], dict[str, Any]]:
     merged_bytes = _dir_size(cfg.merged_path) if cfg.merged_path.is_dir() else 0
     ratio = gguf_bytes / f16_bytes if f16_bytes else None
     merged_ratio = gguf_bytes / merged_bytes if merged_bytes else None
+    method, (band_min, band_max) = _ratio_band(cfg.quantize.method)
 
     problems: list[str] = []
     if not gguf.is_file():
@@ -259,9 +288,10 @@ def _check_gguf(cfg: RunConfig) -> tuple[dict[str, Any], dict[str, Any]]:
                 f"({_size_label(merged_bytes)}); a Q4 lands between "
                 f"{MERGED_BAND_MIN:.0%} and {MERGED_BAND_MAX:.0%}"
             )
-    if ratio is not None and not RATIO_MIN <= ratio <= RATIO_MAX:
+    if ratio is not None and not band_min <= ratio <= band_max:
         problems.append(
-            f"{gguf.name} is {ratio:.1%} of {f16.name}; Q4_K_S lands between 25 % and 45 %"
+            f"{gguf.name} is {ratio:.1%} of {f16.name}; {method or 'Q4_K_S'} lands between "
+            f"{band_min * 100:.0f} % and {band_max * 100:.0f} %"
         )
     if problems:
         detail = "; ".join(problems)
