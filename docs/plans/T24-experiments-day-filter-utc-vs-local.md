@@ -15,7 +15,7 @@ the previous UTC date, so the job is listed under today's id `exp-<localday>-N` 
 ## Time
 
 Planned: 35m
-Estimated: -
+Estimated: 9m18s
 
 ## Steps
 
