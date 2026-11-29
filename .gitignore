@@ -74,3 +74,6 @@ docs/material/
 /gradlew
 /gradlew.bat
 .codegraph/
+
+# at kanban's board-mutation locks: generated state, one empty dir per operation
+docs/locks/
