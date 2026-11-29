@@ -1,4 +1,4 @@
-# T41 — worktree: the shared .venv imports the main checkout, so tests prove the wrong code
+# T42 — worktree: the shared .venv imports the main checkout, so tests prove the wrong code
 
 ## Keywords
 
@@ -21,4 +21,4 @@ Estimated: -
 ## Done when
 
 - <checkable condition, e.g. a command and its expected output>
-<!-- provenance: row=a092fcd1333f -->
+<!-- provenance: row=7753a267413f -->
