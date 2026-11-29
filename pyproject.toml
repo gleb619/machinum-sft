@@ -38,5 +38,8 @@ target-version = "py310"
 select = ["E", "F", "I", "B", "UP", "SIM"]
 
 [tool.pytest.ini_options]
+# Worktrees symlink the shared .venv, which imports msft from the main checkout.
+# Force pytest to resolve msft from this worktree's src instead.
+pythonpath = ["src"]
 testpaths = ["tests"]
 addopts = "-q"
