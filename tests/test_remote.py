@@ -93,8 +93,10 @@ def fake_popen(
 
 
 def responder_ok(argv: list[str]) -> subprocess.CompletedProcess[str]:
-    """Answer the four preflight probes like a healthy GPU box would."""
+    """Answer the reachability check and the four probes like a healthy GPU box would."""
     command = argv[-1]
+    if command == "true":
+        return subprocess.CompletedProcess(argv, 0, "", "")
     if "nvidia-smi" in command:
         return subprocess.CompletedProcess(argv, 0, "NVIDIA L40S, 46068 MiB, 512 MiB\n", "")
     if "python --version" in command:
@@ -165,14 +167,16 @@ def test_preflight_execute_probes_every_target(monkeypatch: pytest.MonkeyPatch) 
     assert "400.0 GiB" in named["disk"].detail
     assert "exists" in named["remote_dir"].detail
 
-    assert len(fake.calls) == 4
+    assert len(fake.calls) == 5
     for argv, kwargs in fake.calls:
         assert argv[:5] == ["ssh", *SSH_OPTS]
         assert argv[5] == HOST
         assert kwargs["capture_output"] is True
         assert kwargs["text"] is True
         assert kwargs["timeout"] == remote.PROBE_TIMEOUT_S
-    assert fake.calls[0][0][6] == f"docker exec {remote.CONTAINER} {remote.GPU_COMMAND}"
+    assert fake.calls[0][0][6] == "true"
+    assert fake.calls[1][0][6] == f"docker exec {remote.CONTAINER} {remote.GPU_COMMAND}"
+    assert "host answers" in named["ssh"].detail
 
 
 def test_preflight_execute_flags_old_remote_python(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -197,25 +201,65 @@ def test_preflight_execute_missing_dir_is_warn(monkeypatch: pytest.MonkeyPatch) 
     assert "msft remote sync" in check.detail
 
 
-def test_preflight_timeout_is_warn_and_scrubbed(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_preflight_timeout_is_a_fail_and_scrubbed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(remote.shutil, "which", which_all)
     fake = FakeRun(error=subprocess.TimeoutExpired("ssh", remote.PROBE_TIMEOUT_S))
     monkeypatch.setattr(subprocess, "run", fake)
     checks = remote.preflight(HOST, execute=True)
+    assert checks[0].name == "ssh"
+    assert checks[0].status == "fail"
+    assert "timed out" in checks[0].detail
     assert all(check.status == "warn" for check in checks[1:])
-    assert "timed out" in checks[1].detail
+    assert all("skipped" in check.detail for check in checks[1:])
+    assert "buildbox" not in "\n".join(check.detail for check in checks)
 
 
-def test_preflight_ssh_error_does_not_leak_host(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_preflight_ssh_error_is_fail_and_does_not_leak_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     message = f"ssh: Could not resolve hostname {HOST}: nodename nor servname\n"
-    fake = FakeRun(stderr=message, returncode=255)
+    fake = FakeRun(stderr=message, returncode=remote.SSH_TRANSPORT_RC)
     monkeypatch.setattr(remote.shutil, "which", which_all)
     monkeypatch.setattr(subprocess, "run", fake)
     checks = remote.preflight(HOST, execute=True)
+    assert checks[0].name == "ssh"
+    assert checks[0].status == "fail"
     joined = "\n".join(check.detail for check in checks)
     assert "Could not resolve" in joined
     assert "buildbox" not in joined
     assert MASKED in joined
+
+
+def test_preflight_unreachable_host_exits_one_from_the_cli(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    message = f"ssh: connect to host {HOST} port 22: No route to host\n"
+    fake = FakeRun(stderr=message, returncode=remote.SSH_TRANSPORT_RC)
+    monkeypatch.setattr(remote.shutil, "which", which_all)
+    monkeypatch.setattr(subprocess, "run", fake)
+    monkeypatch.setenv("MSFT_REMOTE_HOST", HOST)
+    from msft import cli
+
+    assert cli.main(["remote", "preflight", "--execute"]) == 1
+
+
+def test_preflight_transport_failure_mid_probe_is_fail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The link can die after the reachability check: every probe must gate, not warn."""
+
+    def responder(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        if argv[-1] == "true":
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return subprocess.CompletedProcess(argv, remote.SSH_TRANSPORT_RC, "", "Connection reset")
+
+    monkeypatch.setattr(remote.shutil, "which", which_all)
+    fake_ssh(monkeypatch, responder)
+    named = by_name(remote.preflight(HOST, execute=True))
+    assert named["ssh"].status == "ok"
+    for name in ('cuda', 'python', 'disk', 'remote_dir'):
+        assert named[name].status == "fail", name
+        assert "Connection reset" in named[name].detail
 
 
 # --- sync -----------------------------------------------------------------

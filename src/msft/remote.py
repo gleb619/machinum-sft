@@ -61,6 +61,10 @@ GPU_COMMAND = " ".join(GPU_QUERY)
 DISK_COMMAND = "df -h --output=avail /"
 PROBE_TIMEOUT_S = 20
 RSYNC_TIMEOUT_S = 1800
+# ssh's own exit code for "the connection did not happen"; `_run_ssh` reports a local
+# timeout or a broken binary with the same code so a probe can tell transport from remote
+# failure.
+SSH_TRANSPORT_RC = 255
 MAX_OUTPUT = 4000
 TAIL_LINES = 200
 WAIT_INTERVAL_S = 10.0
@@ -344,7 +348,11 @@ def remote_dest(repo: str, relative: Path) -> str:
 
 
 def _run_ssh(host: str, command: str) -> tuple[int, str, str]:
-    """Run one short ssh probe; returns (returncode, stdout, stderr) and never raises."""
+    """Run one short ssh probe; returns (returncode, stdout, stderr) and never raises.
+
+    A failure before the remote shell ran (timeout, missing binary) is reported as
+    `SSH_TRANSPORT_RC`, the code ssh uses for a dead connection, so callers can gate on it.
+    """
     try:
         proc = subprocess.run(
             ssh_argv(host, command),
@@ -354,9 +362,9 @@ def _run_ssh(host: str, command: str) -> tuple[int, str, str]:
             check=False,
         )
     except subprocess.TimeoutExpired:
-        return 124, "", f"timed out after {PROBE_TIMEOUT_S}s"
+        return SSH_TRANSPORT_RC, "", f"timed out after {PROBE_TIMEOUT_S}s"
     except OSError as exc:
-        return 127, "", str(exc)
+        return SSH_TRANSPORT_RC, "", str(exc)
     return proc.returncode, proc.stdout or "", proc.stderr or ""
 
 
@@ -384,17 +392,35 @@ def _container_exec(command: str) -> str:
     return f"docker exec {CONTAINER} {command}"
 
 
+def _transport_failed(code: int) -> bool:
+    """True when ssh itself failed, so the probe never reached the remote shell."""
+    return code == SSH_TRANSPORT_RC
+
+
+def _probe_ssh(host: str, binary: str) -> Check:
+    """Prove the box answers: a binary on PATH says nothing about reachability."""
+    code, _out, err = _run_ssh(host, "true")
+    if code == 0:
+        return Check("ssh", "ok", f"{binary} (BatchMode=yes, ConnectTimeout=10); host answers")
+    reason = _first_line(err, f"exit {code}")
+    return Check("ssh", "fail", _scrub(f"unreachable, ssh exited {code}: {reason}", host))
+
+
 def _probe_cuda(host: str) -> Check:
     code, out, err = _run_ssh(host, _container_exec(GPU_COMMAND))
     if code != 0:
         reason = _first_line(err, f"exit {code}")
-        return Check("cuda", "warn", _scrub(f"nvidia-smi failed on remote: {reason}", host))
+        status = "fail" if _transport_failed(code) else "warn"
+        return Check("cuda", status, _scrub(f"nvidia-smi failed on remote: {reason}", host))
     status, detail = describe_gpus(parse_gpu_output(out))
     return Check("cuda", status, _scrub(detail, host))
 
 
 def _probe_python(host: str) -> Check:
     code, out, err = _run_ssh(host, _container_exec("python --version"))
+    if _transport_failed(code):
+        reason = _first_line(err, f"exit {code}")
+        return Check("python", "fail", _scrub(f"cannot reach remote python: {reason}", host))
     text = (out or err).strip()
     match = _VERSION_RE.search(text)
     if match is None:
@@ -426,7 +452,8 @@ def _probe_disk(host: str) -> Check:
     code, out, err = _run_ssh(host, DISK_COMMAND)
     if code != 0:
         reason = _first_line(err, f"exit {code}")
-        return Check("disk", "warn", _scrub(f"df failed on remote: {reason}", host))
+        status = "fail" if _transport_failed(code) else "warn"
+        return Check("disk", status, _scrub(f"df failed on remote: {reason}", host))
     gib = _gib_from_df(out)
     if gib is None:
         return Check("disk", "warn", _scrub(f"unparsed df output: {out.strip()[:80]}", host))
@@ -442,6 +469,9 @@ def _probe_dir(host: str) -> Check:
     directory = remote_repo_dir()
     command = f"test -d {remote_path(directory)} && echo yes || echo no"
     code, out, err = _run_ssh(host, command)
+    if _transport_failed(code):
+        reason = _first_line(err, f"exit {code}")
+        return Check("remote_dir", "fail", _scrub(f"cannot reach remote: {reason}", host))
     answer = out.strip().lower()
     if code == 0 and answer.endswith("yes"):
         return Check("remote_dir", "ok", f"{directory} exists")
@@ -470,13 +500,18 @@ def preflight(host: str, *, execute: bool = False) -> list[Check]:
     if binary is None:
         skipped = [Check(name, "warn", "skipped: ssh unavailable") for name in PROBE_NAMES]
         return [Check("ssh", "fail", "ssh not found on PATH; install openssh-client"), *skipped]
-    checks = [Check("ssh", "ok", f"{binary} (BatchMode=yes, ConnectTimeout=10)")]
     if execute:
+        reachable = _probe_ssh(host, binary)
+        checks = [reachable]
+        if reachable.status != "ok":
+            skipped = [Check(name, "warn", "skipped: host unreachable") for name in PROBE_NAMES]
+            return [*checks, *skipped]
         checks.append(_probe_cuda(host))
         checks.append(_probe_python(host))
         checks.append(_probe_disk(host))
         checks.append(_probe_dir(host))
         return checks
+    checks = [Check("ssh", "ok", f"{binary} (BatchMode=yes, ConnectTimeout=10)")]
     for name, command in _probes():
         plan = _display(ssh_argv(HOST_PLACEHOLDER, command))
         checks.append(Check(name, "ok", f"plan: {plan}"))
