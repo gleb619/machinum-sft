@@ -868,14 +868,15 @@ def _watch(cfg: ExperimentsCfg, job: dict[str, Any], deadline: float) -> dict[st
         _sleep(POLL_SECONDS)
 
 
-def _reap(cfg: ExperimentsCfg, conn: sqlite3.Connection) -> int:
+def _reap(cfg: ExperimentsCfg, conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """Book rows a dead tick left `running`; the process that returns must not leave one.
 
     A `running` row whose job already has a verdict on the box is simply booked. One with no
     verdict is marked failed with the reason, because the local watcher is gone and the queue
-    must not stay locked behind a row nothing is watching.
+    must not stay locked behind a row nothing is watching. Returns one entry per reaped row —
+    the caller must see which verdicts were failures, or the tick's exit code lies.
     """
-    reaped = 0
+    reaped: list[dict[str, Any]] = []
     for row in conn.execute("SELECT * FROM jobs WHERE status = 'running'").fetchall():
         job = _job_row(row)
         remote_id = job.get("remote_id")
@@ -883,26 +884,18 @@ def _reap(cfg: ExperimentsCfg, conn: sqlite3.Connection) -> int:
         if remote_id:
             status = str(_job_state(cfg, str(remote_id)).get("state") or "unknown")
         if status in ("done", "failed"):
-            _finish(
-                conn,
-                str(job["id"]),
-                "done" if status == "done" else "failed",
-                None if status == "done" else 1,
-                error=None if status == "done" else "the box reported the job failed",
-            )
+            booked = "done" if status == "done" else "failed"
+            error = None if status == "done" else "the box reported the job failed"
+            _finish(conn, str(job["id"]), booked, None if status == "done" else 1, error=error)
         else:
-            _finish(
-                conn,
-                str(job["id"]),
-                "failed",
-                None,
-                error=(
-                    "interrupted: a previous tick left this row running and the box has no "
-                    f"verdict for {remote_id or 'it'}; nothing is watching it. Re-queue with "
-                    "`msft experiments add <recipe>` if it still matters."
-                ),
+            booked = "failed"
+            error = (
+                "interrupted: a previous tick left this row running and the box has no "
+                f"verdict for {remote_id or 'it'}; nothing is watching it. Re-queue with "
+                "`msft experiments add <recipe>` if it still matters."
             )
-        reaped += 1
+            _finish(conn, str(job["id"]), "failed", None, error=error)
+        reaped.append({"id": str(job["id"]), "status": booked, "error": error})
         _log(f"tick: reaped {job['id']} (left running by an earlier process)")
     return reaped
 
@@ -959,7 +952,14 @@ def tick(
 
     deadline = time.monotonic() + max(MIN_TIME_BUDGET_S, int(time_budget_s))
     with _writer(cfg.db_path) as conn:
-        payload["reaped"] = _reap(cfg, conn)
+        reaped = _reap(cfg, conn)
+        payload["reaped"] = len(reaped)
+        for row in reaped:
+            if row["status"] == "failed":
+                payload["failed"] += 1
+                payload["finished"].append(
+                    {"id": row["id"], "status": "failed", "rc": None, "error": row["error"]}
+                )
         if _box_busy(cfg) or _count(conn, "running"):
             payload["box_busy"] = True
             payload["note"] = "box busy: a GPU job is already running, nothing started"

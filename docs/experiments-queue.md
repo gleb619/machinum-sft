@@ -183,7 +183,8 @@ msft experiments report                  # backlog, today's verdicts, est vs act
 ```
 
 Everything is a plan until `--execute`. `tick` without it reads the queue read-only and
-writes nothing — not even the database file. Exit codes: `0` plan/ok, `1` a job failed, `2`
+writes nothing — not even the database file. Exit codes: `0` plan/ok, `1` a job failed,
+was reaped as failed, or was refused (a refused row is a job that did not run), `2`
 config error (bad catalog, unreadable notes), `4` the box could not be reached — distinct
 from `2` because an unreachable box is not a broken repository, and the cron wrapper reports
 it and exits 0.
@@ -277,7 +278,7 @@ slug and the recipe, and queues nothing. A note is prose; the board row is what 
 | `N refused (config not committed)`, row `skipped` | the catalog names a config that is not in `HEAD` (or has uncommitted changes): the box runs a `git clone`, so this job would fail ten minutes later | `git status -- <config>`, commit and push, then `msft experiments tick --execute` |
 | exit 2, `unknown recipe '…'` | the note proposed a name that is not in the catalog, or the catalog is unreadable | `msft experiments catalog`; the note's `experiment_job.recipe` is the thing to fix |
 | `notes_ignored` > 0 after `sync` | a note still carries `experiment_job:`; nothing was queued (T41) | file the board row that describes it (`at kanban add --plan …`) or ignore it; the prose stays in `experiments.md` |
-| `a job failed`, exit 1 | the remote stage exited non-zero | `msft experiments list --status failed`, then `msft remote logs --job <id>`; the row's `log_path` is the local tail |
+| `a job failed or was refused`, exit 1 | the remote stage exited non-zero, a row was reaped as failed, or the config guard refused the job | `msft experiments list --status failed` (or `--status skipped` for a refusal), then `msft remote logs --job <id>`; the row's `log_path` is the local tail |
 | row `failed`, `watch timed out` | the tick's `--time-budget` ran out while the job was still running on the box | `msft remote logs --job <id> --wait`; the box keeps running, the local record stopped |
 | row `failed`, `interrupted: a previous tick left this row running` | the watcher process died (cron killed, laptop asleep) and the box has no verdict | check the box with `msft remote status --execute`; re-queue with `msft experiments add <recipe>` if it still matters |
 | `box busy, nothing started` | the box is already running a job (or a row is `running` here) | `msft remote status --execute`; the next tick picks the queue up |

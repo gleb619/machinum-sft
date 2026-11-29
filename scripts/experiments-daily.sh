@@ -164,7 +164,7 @@ printf '%s\n' "$LINE"
 case "$tick_rc" in
   0) exit 0 ;;
   4) note "box unreachable — nothing started, the queue keeps its rows"; exit 0 ;;
-  1) note "a job failed; see msft experiments list --status failed"; exit 1 ;;
+  1) note "a job failed or was refused; see msft experiments list --status failed and --status skipped"; exit 1 ;;
   *)
     note "tick could not run (rc=$tick_rc)"
     exit 2

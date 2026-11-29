@@ -995,7 +995,7 @@ def _cmd_experiments_tick(cfg: RunConfig | None, args: argparse.Namespace) -> in
     if result.get("box_unreachable"):
         # Distinct from 2 (bad catalog) so the cron wrapper can report it and exit 0.
         return int(getattr(experiments, "EXIT_UNREACHABLE", 4))
-    return 1 if result.get("failed") else EXIT_OK
+    return 1 if result.get("failed") or result.get("refused") else EXIT_OK
 
 
 def _cmd_experiments_report(cfg: RunConfig | None, args: argparse.Namespace) -> int:

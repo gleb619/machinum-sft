@@ -693,9 +693,28 @@ def test_tick_reaps_a_row_a_dead_process_left_running(
     result = experiments.tick(cfg, budget=1, execute=True, day=DAY)
 
     assert result["reaped"] == 1
+    assert result["failed"] >= 1
     row = experiments.list_jobs(cfg=cfg)[0]
     assert row["status"] == "failed"
     assert "interrupted" in (row["error"] or "")
+
+
+def test_cli_tick_exits_nonzero_after_reaping_a_failed_row(
+    cli_cfg: experiments.ExperimentsCfg,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A tick that lost a job to a dead process must not report success to cron."""
+    job = experiments.add_job("cheap", cfg=cli_cfg)
+    with experiments._writer(cli_cfg.db_path) as conn:
+        conn.execute(
+            "UPDATE jobs SET status = 'running', started_at = ?, remote_id = ? WHERE id = ?",
+            ("2026-11-12T09:00:00+00:00", job["id"], job["id"]),
+        )
+    Box({job["id"]: {"state": "unknown", "returncode": None, "tail": ""}}).install(monkeypatch)
+
+    assert main(["experiments", "tick", "--budget", "1", "--execute"]) == 1
+    assert "failed" in capsys.readouterr().out
 
 
 def test_tick_books_a_running_row_whose_job_actually_finished(
@@ -760,6 +779,31 @@ def test_cli_tick_plan_exits_zero_and_writes_nothing(
     assert main(["experiments", "tick", "--budget", "1", "--date", DAY]) == 0
     assert "would run" in capsys.readouterr().out
     assert cli_cfg.db_path.read_bytes() == before
+
+
+def test_cli_tick_exits_nonzero_when_the_only_row_is_refused(
+    cfg: experiments.ExperimentsCfg,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A refused row is a job that did not run; the tick's exit code must say so."""
+    data = copy.deepcopy(CATALOG)
+    data["recipes"]["draft"] = {
+        "kind": "train",
+        "config": "configs/draft.yaml",
+        "est_minutes": 0.2,
+        "what": "an uncommitted config",
+    }
+    (cfg.repo / "configs" / "draft.yaml").write_text("name: draft\n", encoding="utf-8")
+    monkeypatch.setenv("MSFT_EXPERIMENTS_CATALOG", str(write_catalog(tmp_path, data)))
+    fresh = experiments.load_catalog(repo=cfg.repo)
+    monkeypatch.setattr(experiments, "load_catalog", lambda path=None, **kwargs: fresh)
+    experiments.add_job("draft", cfg=fresh)
+    Box().install(monkeypatch)
+
+    assert main(["experiments", "tick", "--budget", "1", "--execute"]) == 1
+    assert "refused" in capsys.readouterr().out
 
 
 def test_cli_tick_reports_an_unreachable_box_with_its_own_code(

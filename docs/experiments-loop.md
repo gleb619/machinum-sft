@@ -394,7 +394,8 @@ echo "drain pid $!"
 ```
 
 That is `sync` + `tick --budget auto` + one line on stdout, one job at a time, exit 0 when
-nothing was due or the box is unreachable, exit 1 when a job failed. Do not replace it with
+nothing was due or the box is unreachable, exit 1 when a job failed or was refused. Do not
+replace it with
 ad-hoc `remote signal` unless HEAL says to.
 
 ### L2 — train a candidate end to end
