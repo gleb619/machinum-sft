@@ -17,7 +17,7 @@ re-parse it from a string.
 ## Time
 
 Planned: 35m
-Estimated: -
+Estimated: 9m1s
 
 ## Steps
 
