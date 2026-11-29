@@ -3,7 +3,9 @@
 The shapes being checked come from the pipeline prompts (`llm.format.xml.md`,
 `llm.format.properties.md`, `llm.format.plain.md`, `translate.system.md`):
 one output unit per input line, `<result><id>N</id>...` blocks or `N=text` pairs with
-contiguous 1-based ids, and an optional trailing `<terms>[...]</terms>` JSON array.
+contiguous 1-based ids, and an optional trailing `<terms>[...]</terms>` JSON array. A summary
+is a bullet list, and its note count is checked against the reference's item count
+(``item_count``).
 
 Which checks apply is a property of the case's ``task``, not of the reply: the translation
 contract above is scored only for ``translate`` (and for a missing or unknown task, which keeps
@@ -28,6 +30,7 @@ GATES = (
     "xml_shape",
     "properties_shape",
     "line_parity",
+    "item_count",
     "terms_block",
 )
 
@@ -47,6 +50,8 @@ _TERMS_LINE_RE = re.compile(r"^\s*<terms>[\s\S]*$", re.I | re.M)
 # `<term id="t1">Grog</term>` keeps its inner text, as the product's `stripTerms` does.
 _TERM_TAG_RE = re.compile(r'<term id="[^"]*">([\s\S]*?)</term>')
 _PROPERTIES_RE = re.compile(r"^\s*(\d+)\s*=(.*)$")
+#: One markdown list item, the three markers `metrics._BULLET_RE` accepts (`- `, `* `, `1. `).
+_ITEM_RE = re.compile(r"^(?:[-*]\s+|\d{1,3}\.\s+)")
 _FENCE_RE = re.compile(r"```|~~~")
 _CHATTER_RE = re.compile(
     r"^(?:sure|certainly|of course|here(?:'s| is| are)|below is"
@@ -209,6 +214,26 @@ def _check_line_parity(reply: str, expected: Any) -> Outcome:
     return True, f"{got} line(s)"
 
 
+def _check_item_count(reply: str, expected: Any) -> Outcome:
+    """Count a summarize reply's list items against the expected note count.
+
+    The summarize prompt asks for exactly N notes and the reference is N bullet lines, so
+    ``expected_lines`` is the note count for this task. Neither ``line_parity`` (not scored
+    for summarize) nor ``no_chatter`` sees a list of the right shape that is twice as long:
+    W6's ``w4-summarize-val-1`` answered 19 items for "exactly 10" and still passed.
+    """
+    if expected is None:
+        return None, "expected_lines not set"
+    if isinstance(expected, bool) or not isinstance(expected, int):
+        return False, f"expected_lines is not an integer: {expected!r}"
+    want = expected
+    stripped, _ = _split_terms(reply)
+    items = [line for line in stripped.splitlines() if _ITEM_RE.match(line.strip())]
+    if len(items) != want:
+        return False, f"expected {want} item(s), got {len(items)}"
+    return True, f"{len(items)} item(s)"
+
+
 def _check_terms(reply: str) -> Outcome:
     """Check for exactly one `<terms>` block whose body is a JSON array of term objects."""
     bodies = _TERMS_RE.findall(reply)
@@ -267,6 +292,7 @@ def _evaluate_case(record: dict[str, Any], index: int) -> tuple[str, dict[str, O
             "xml_shape": _check_xml_shape(reply, mode),
             "properties_shape": _check_properties_shape(reply, mode),
             "line_parity": _check_line_parity(reply, record.get("expected_lines")),
+            "item_count": _check_item_count(reply, record.get("expected_lines")),
             "terms_block": _check_terms(reply),
         }
     except Exception as exc:  # a malformed case must become a failed gate, not a traceback

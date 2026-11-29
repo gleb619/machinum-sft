@@ -326,6 +326,13 @@ half (v3/base: 8/10), and heldout-50 schema 39/50 vs 38/50 v3 and 35/50 base. Th
 rank-2r union (`machinum:4b-w4-union`) fails the summarize chrF rule (48.81 vs mixed 50.26) and on
 50 unseen windows drops judge fidelity to 1.18 vs 2.20 for `machinum:4b` — do not serve it.
 
+**A summarize reply's note count is a gate, not a chrF detail.** `w6-misc` answered 19 dash
+items on `w4-summarize-val-1` where the prompt says exactly 10 and the reference has 10, and
+passed every gate: `summarize` was scored on `no_chatter` alone (T16). `item_count` now compares
+the reply's list items against the record's `expected_lines` (the reference's non-empty line
+count, written by `data slice --cases-per-protocol`). Proof: `pytest -q
+tests/test_evaluate.py -k item_count`.
+
 **Q3_K_M is 11.9 % smaller, not 25 %, and is not free.** `machinum:4b-v3-q3km` is 2,318,806,560 B
 vs 2,631,771,680 B (Q4_K_S), +6.4 % tok/s, chrF 67.4 vs 70.7, one hard schema miss. Keep Q4_K_S.
 

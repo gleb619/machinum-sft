@@ -446,6 +446,7 @@ def test_fixture_cases_parse_through_the_gates(tmp_path: Path) -> None:
         "xml_shape",
         "properties_shape",
         "line_parity",
+        "item_count",
         "terms_block",
         "schema_validity",
     }

@@ -140,6 +140,13 @@ def test_line_parity_belongs_to_the_line_preserving_tasks_only() -> None:
     assert scored == {"translate", "proofread", "typofix"}
 
 
+def test_item_count_belongs_to_summarize_only() -> None:
+    """A summary's N notes are countable; a glossary, a proofread or a translation is not."""
+    scored = {protocol for protocol in PROTOCOLS if "item_count" in TASK_GATES[protocol]}
+    assert scored == {"summarize"}
+    assert gates_for("summarize") == ("no_chatter", "item_count")
+
+
 def test_task_label_normalises_and_falls_back_to_translate() -> None:
     assert task_label(" NER ") == "ner"
     assert task_label("Typofix") == "typofix"

@@ -37,13 +37,16 @@ RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
 #: Gates each task is scored on. ``translate`` is the translation contract and keeps every
 #: check. The other protocols carry no ``<terms>``, XML or ``N=text`` contract, so
 #: ``no_chatter`` is the only universal one, plus ``line_parity`` where the output is one unit
-#: per input unit (proofread items, typofix lines). Measured on the W4 cases (2026-11-28): the
-#: gold reference of every non-translate protocol failed ``terms_block`` 24/24 and therefore
-#: ``schema_validity`` 0/24 — a contract those protocols were never asked for. ``schema_validity``
-#: is absent here on purpose: it is the roll-up over whichever checks apply.
+#: per input unit (proofread items, typofix lines). ``summarize`` gets ``item_count`` instead:
+#: its prompt asks for exactly N notes and the reference is N bullet lines, so a reply that
+#: lists 19 items for "exactly 10" must fail (W6 ``w4-summarize-val-1`` passed every gate —
+#: kanban T16). Measured on the W4 cases (2026-11-28): the gold reference of every
+#: non-translate protocol failed ``terms_block`` 24/24 and therefore ``schema_validity`` 0/24 —
+#: a contract those protocols were never asked for. ``schema_validity`` is absent here on
+#: purpose: it is the roll-up over whichever checks apply.
 TASK_GATES: dict[str, tuple[str, ...]] = {
     "translate": ("no_chatter", "xml_shape", "properties_shape", "line_parity", "terms_block"),
-    "summarize": ("no_chatter",),
+    "summarize": ("no_chatter", "item_count"),
     "ner": ("no_chatter",),
     "proofread": ("no_chatter", "line_parity"),
     "typofix": ("no_chatter", "line_parity"),

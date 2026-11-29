@@ -365,12 +365,77 @@ def test_line_parity_is_scored_for_line_preserving_tasks(
 def test_line_parity_is_not_scored_for_reshaping_tasks(
     tmp_path: Path, task: str
 ) -> None:
-    """A summary and a glossary are not one-output-unit-per-line; the count is meaningless."""
+    """A summary and a glossary are not one-output-unit-per-line; line_parity is off."""
     gold = GOLD_REPLIES[task]
-    row = record(gold, PLAIN_PROMPT, task=task, expected_lines=99)
+    lines = len([line for line in gold.splitlines() if line.strip()])
+    row = record(gold, PLAIN_PROMPT, task=task, expected_lines=lines)
     gates = by_gate(run_gates(write_predictions(tmp_path, [row])))
     assert gates["line_parity"].value is None
     assert gates["schema_validity"].passed is True
+
+
+def test_summarize_item_count_matches_the_reference(tmp_path: Path) -> None:
+    """A summary's reference is N bullet lines, so `expected_lines` is its note count."""
+    row = record(GOLD_REPLIES["summarize"], PLAIN_PROMPT, task="summarize", expected_lines=2)
+    gates = by_gate(run_gates(write_predictions(tmp_path, [row])))
+    assert gates["item_count"].passed is True
+    assert "2 item(s)" in gates["item_count"].detail
+
+
+def test_summarize_over_run_fails_item_count(tmp_path: Path) -> None:
+    """W6 answered 19 dash items for 'exactly 10' and passed every gate (kanban T16)."""
+    reply = "\n".join(f"- note {number}" for number in range(1, 20))
+    row = record(reply, PLAIN_PROMPT, task="summarize", expected_lines=10)
+    gates = by_gate(run_gates(write_predictions(tmp_path, [row])))
+    assert gates["item_count"].passed is False
+    assert "expected 10 item(s), got 19" in gates["item_count"].detail
+    assert gates["no_chatter"].passed is True, "the over-run is not chatter; that is the bug"
+    assert gates["schema_validity"].passed is False
+
+
+def test_summarize_numbered_items_are_counted(tmp_path: Path) -> None:
+    """`1. ` is a list marker in the pipeline prompts too, not only `- `."""
+    reply = "1. first\n2. second\n3. third"
+    row = record(reply, PLAIN_PROMPT, task="summarize", expected_lines=3)
+    gates = by_gate(run_gates(write_predictions(tmp_path, [row])))
+    assert gates["item_count"].passed is True
+    assert "3 item(s)" in gates["item_count"].detail
+
+
+def test_summarize_without_items_fails_item_count(tmp_path: Path) -> None:
+    """A paragraph where the prompt asked for a bullet list has zero items, not N."""
+    row = record("A short paragraph.", PLAIN_PROMPT, task="summarize", expected_lines=10)
+    gates = by_gate(run_gates(write_predictions(tmp_path, [row])))
+    assert gates["item_count"].passed is False
+    assert "got 0" in gates["item_count"].detail
+
+
+def test_item_count_is_skipped_without_an_expected_count(tmp_path: Path) -> None:
+    """No `expected_lines` means no count to check; the case cannot fail on it."""
+    row = record(GOLD_REPLIES["summarize"], PLAIN_PROMPT, task="summarize")
+    gates = by_gate(run_gates(write_predictions(tmp_path, [row])))
+    assert gates["item_count"].value is None
+    assert gates["schema_validity"].passed is True
+
+
+@pytest.mark.parametrize("task", ["translate", "ner", "proofread", "typofix"])
+def test_item_count_is_not_scored_for_other_tasks(tmp_path: Path, task: str) -> None:
+    gold = GOLD_REPLIES.get(task, GOOD_XML)
+    row = record(gold, PLAIN_PROMPT, task=task, expected_lines=1)
+    gates = by_gate(run_gates(write_predictions(tmp_path, [row])))
+    assert gates["item_count"].value is None
+
+
+@pytest.mark.parametrize("expected", [2.7, True, "10"])
+def test_non_integer_expected_lines_fails_item_count(
+    tmp_path: Path, expected: Any
+) -> None:
+    """The count guard has to hold for the summarize gate too, not only for line_parity."""
+    row = record(GOLD_REPLIES["summarize"], PLAIN_PROMPT, task="summarize",
+                 expected_lines=expected)
+    gate = by_gate(run_gates(write_predictions(tmp_path, [row])))["item_count"]
+    assert gate.passed is False
+    assert "not an integer" in gate.detail
 
 
 @pytest.mark.parametrize("task", sorted(GOLD_REPLIES))
