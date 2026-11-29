@@ -27,8 +27,8 @@ run at once.
 | ≥ 08:00, once | start `material-daily.sh` detached (collect → distill → memorize) | Habr, X, GitHub, HF |
 | afterwards, each tick | harvest: confirm each step landed, re-run only the step that did not | pipeline state |
 | once a day, after collect | ask **one** question of **one** chat site, seed it as a `note` | webbridge chat |
-| at most once a day | best note → one kanban task and at most one queue row | notes |
-| 13:00–14:00 | GPU window: drain the cheap queue, hard stop at 13:55 | `msft experiments` |
+| at most once a day | best note → **one** kanban row, with a plan file | notes |
+| 13:00–14:00 | GPU window: execute one board row's recipe, hard stop at 13:55 | `msft experiments` |
 | 14:00–20:00 | close the window honestly, commit docs, journal; harvest a late distill | — |
 
 **The 13:00 window is the only time the box may be signalled**, except a health check. A weekday
@@ -44,8 +44,9 @@ job that does not fit an hour is a weekend item — say so and leave it queued.
   do **not** take that lock, so never run `material run|distill|memorize` directly while
   `pgrep -af material-daily.sh` is non-empty.
 - **One GPU job at a time**, and none outside 13:00–14:00.
-- **At most one new board task and one queue row per day.** Reading is cheap; acting on every
-  note is how a backlog becomes a habit.
+- **At most one new board row per day, and it carries a plan file.** Reading is cheap; acting on
+  every note is how a backlog becomes a habit. The board is the only queue — there is no second
+  list, and a line in `experiments.md` is input to read, never a to-do.
 - **A tick with nothing to do still journals one line** (`idle — <the reason>`).
 
 ## Required reading, every tick
@@ -55,7 +56,7 @@ job that does not fit an hour is a weekend item — say so and leave it queued.
 | `AGENTS.md` | the non-negotiables; they override this file |
 | `docs/memory.md` | the traps, especially `## Material loop` and `## 2026-11-28 …` |
 | `docs/material-pipeline.md` | the state machine, pack caps, exit codes |
-| `docs/experiments-queue.md` | the catalog, `est_minutes`, why a recipe is the permission |
+| `docs/experiments-queue.md` | the catalog, `est_minutes`, why a recipe is the permission and a board row the record |
 | `docs/handoff.md` | the box loop and stage costs |
 | `docs/run-<today>.md` | today's journal, tail 25 lines |
 
@@ -66,7 +67,8 @@ job that does not fit an hour is a weekend item — say so and leave it queued.
 | `docs/material/.state/weekday.json` | the day's state: steps, question, window | no |
 | `docs/material/.state/material.db` | the pipeline's truth: candidates, items, runs | no |
 | `docs/material/notes/<date>/*.md` | the distilled notes (one per item, five sections) | no |
-| `docs/material/experiments.md` | the prose experiment proposals the distiller wrote | no |
+| `docs/material/experiments.md` | the distiller's raw prose proposals — read by IDEA, never a queue | no |
+| `docs/plans/<T>-<slug>.md` | the plan of one board row: Keywords, Goal, Time, Steps, Done when | yes |
 | `docs/material/.state/experiments.db` | the GPU queue | no |
 | `configs/material.yaml` | the brief, the seeds, today's question | yes — committed |
 | `docs/run-<date>.md` | the journal, append-only, real numbers | yes |
@@ -80,7 +82,7 @@ State shape:
  "collected": false, "distilled": false, "memorized": false,
  "question": {"site": "grok", "text": "…", "asked_at": null},
  "window": {"started": null, "finished": null, "rows": []},
- "ideas": {"kanban": null, "queue": null},
+ "ideas": {"kanban": null},
  "failures": 0, "last_tick": null}
 ```
 
@@ -102,8 +104,9 @@ Condensed from `AGENTS.md`; when they disagree, `AGENTS.md` wins.
 - **Evidence or it did not happen.** A number in a doc carries the command, rc and line.
 - No destructive fix to a red queue: never delete `material.db` or `experiments.db`; `retry` is
   the supported requeue.
-- Every idea becomes a board row (`at kanban add`); every `at`-tool problem becomes
-  `at feedback add -k bug "<text>" -T <tag>` (tags last). Suspicion is enough.
+- Every idea becomes a board row with a plan file (`at kanban add --plan …`); the board is the
+  only queue. Every `at`-tool problem becomes `at feedback add -k bug "<text>" -T <tag>` (tags
+  last). Suspicion is enough.
 
 ## State machine
 
@@ -123,7 +126,7 @@ git status --porcelain                               # tree; `git log --oneline 
 .venv/bin/msft material status --json                # pipeline counters
 .venv/bin/msft material report --json                # today's funnel
 pgrep -af 'material-daily.sh' || true                # a collection already running?
-.venv/bin/msft --json experiments list               # queued rows for the window
+.venv/bin/msft --json experiments list               # rows already queued (execution, not record)
 .venv/bin/msft --json remote status --execute        # GPU: line, pending/running
 pgrep -af 'experiments-daily.sh' || true             # a queue drain alive?
 ```
@@ -236,33 +239,30 @@ file without a `distilled` row is an orphan, and the next `memorize` cannot see 
 is acceptable only as a same-day second opinion, saved under `out/weekday/<date>/` and cited as
 evidence — never as a wiki note.
 
-### State: IDEA — at most one task and one row
+### State: IDEA — one item a day, as a board row with a plan
 
-Read the day's new notes (`docs/material/notes/<today>/`), `experiments.md`, and
-`msft experiments catalog`. Then pick at most:
-
-- **One kanban task** — a concrete change with a stopping number:
+Read the day's new notes (`docs/material/notes/<today>/`), the distiller's prose in
+`experiments.md`, and `msft experiments catalog`. Then file **at most one** item:
 
 ```bash
-at kanban add --title "…" --description "<128 chars: lever, stopping number, evidence>"
+at kanban add --title "…" --description "<128 chars: lever + stopping number>" \
+  --keywords "sym1, path/to/file.py, concept" \
+  --plan docs/plans/<T>-<slug>.md
 ```
 
-  `--description` is capped at 128 characters; the lever and the stopping number must fit, or the
-  detail goes in `--plan docs/plans/<slug>.md` (which `--keywords` creates when missing).
-
-  Dedupe against `at kanban list` first; update an existing row rather than adding a near-copy.
-  A task that is experiment-shaped also gets a plan file under `docs/plans/`; a task that is not
-  worth a GPU hour stays an idea.
-- **One queue row**, only with a catalog recipe and a hypothesis:
-
-```bash
-.venv/bin/msft experiments add short-4b-train --hypothesis "…"
-```
-
-  The catalog is the permission: a recipe not in `configs/experiments/catalog.yaml` cannot be
-  queued. Widening it needs its own measured `est_minutes` with the arithmetic in the comment —
-  that is a committed diff, not a tick action. An `arena` is not a recipe; it is a laptop-side
-  comparison and belongs to the weekend loop.
+- **The board row is the record and the only queue.** A proposal that is not a row does not exist;
+  `experiments.md` is read, never filed, and `msft experiments add` is not this state's job.
+- **Every row carries a plan file.** `--plan` (or `--keywords` with no plan) creates the skeleton —
+  Keywords, Goal, Time, Steps, Done when — and a planner run fills it. `at kanban lint` enforces
+  the shape and refuses a row whose plan does not resolve, so an unfilled plan stops the kanban
+  loop at LINT rather than producing work nobody specified.
+- **`--description` is capped at 128 characters** — the lever and the stopping number live in the
+  plan; the row carries a summary that fits.
+- **An experiment-shaped item names the catalog recipe in its plan**: the recipe, the hypothesis
+  and the `est_minutes` it was costed at. WINDOW executes it (below). The catalog stays the
+  allow-list, so a row naming a recipe the catalog does not have cannot run, whatever it says.
+- Dedupe against `at kanban list` first; update an existing row rather than adding a near-copy. A
+  task that is not worth a GPU hour is still a row — the kanban loop works those on a laptop.
 
 If the day produced nothing worth acting on, write `IDEA: nothing — <why>` in the journal. An
 empty day is a real result; a fabricated task is not.
@@ -276,12 +276,21 @@ Preconditions, all of them:
 ```bash
 .venv/bin/msft remote status --execute       # a `GPU:` line, pending 0 running 0
 pgrep -af 'experiments-daily.sh' || true      # no drain already alive
-.venv/bin/msft experiments list               # what is queued, and its est_minutes
+at kanban next                                # the row this window works
+.venv/bin/msft experiments list               # rows already queued (execution, not the record)
 ```
 
-The cheapest queued row decides whether the hour is worth it. With `est_minutes ≤ 30`, start the
-drain with a hard 55-minute watch — `--budget 0` means "drain the cheap rows", and the time
-budget is the window's real limit:
+The window works a **board row**, not an empty queue: take the oldest `Backlog` row whose plan
+names a catalog recipe and whose `est_minutes ≤ 30`, mark it `In Progress`, and queue exactly that
+recipe — the queue row exists only to carry the job through the allow-list and the worker:
+
+```bash
+at kanban status <ID> In Progress
+.venv/bin/msft experiments add <recipe> --hypothesis "<ID>: <one line from its plan>"
+```
+
+Then start the drain with a hard 55-minute watch — `--budget 0` means "drain the cheap rows", and
+the time budget is the window's real limit:
 
 ```bash
 MSFT_EXPERIMENTS_BUDGET=0 MSFT_EXPERIMENTS_TIME_BUDGET=3300 \
@@ -289,12 +298,13 @@ MSFT_EXPERIMENTS_BUDGET=0 MSFT_EXPERIMENTS_TIME_BUDGET=3300 \
   > "out/weekday/$(date +%F)/window-$(date +%H%M).out" 2>&1 < /dev/null &
 ```
 
-It syncs today's notes first, so a note that carried `experiment_job:` and a valid catalog recipe
-is queued by this same command. Then it starts the cheapest row, watches it, records the verdict,
-and starts the next until the watch or the queue ends.
+It starts the cheapest row, watches it, records the verdict, and starts the next until the watch
+or the queue ends. `sync` does not queue from notes any more: a note that still carries
+`experiment_job:` is counted as `notes_ignored` and named on stderr (T41), because the board row is
+what describes work. A row already in the queue from the old path is queue-only.
 
-If the cheapest row is `> 30 min`, or the queue is empty, do **not** substitute an ad-hoc job:
-write `WINDOW: skipped — cheapest is <recipe> (<n> min)` and leave it for the weekend. No `GPU:`
+If no board row names a recipe that fits the hour, or the cheapest one is `> 30 min`, do **not**
+substitute an ad-hoc job: write `WINDOW: skipped — <why>` and leave it for the weekend. No `GPU:`
 line, or `pending`/`running` not zero → **HEAL**; if not healed in two ticks, skip the window and
 journal why.
 
@@ -311,9 +321,11 @@ The window is over; account for it, do not extend it.
    broken: the box may still be running it, and the next tick checks again.
 3. `ls -la out/*.gguf` for any row that quantized, and compare the size against the model — a
    516 MB file is the 0.8B model whatever it is called.
-4. Record the verdicts in `window.rows` and the journal, set `window.finished`, then **IDEA** and
-   **COMMIT**. A job that produced an adapter is not a weekday deliverable; arming it for the
-   weekend arena is.
+4. Write each verdict back to its **board row**: `at kanban status <ID> Done` for a green run,
+   `Blocked` with the rc and the log tail for a red one, and the numbers appended to the row's plan
+   under `## Result`. Then record the verdicts in `window.rows` and the journal, set
+   `window.finished`, and go to **IDEA** and **COMMIT**. A job that produced an adapter is not a
+   weekday deliverable; arming it for the weekend arena is.
 
 The window is for **cheap, known recipes**: data-build 0.1 min, smoke-quantize 0.2, eval-4b-gates
 0.4, smoke-merge 0.6, verify-4b 0.8, smoke-train 3.0, short-4b-train 3.0 (measured derivations in
@@ -333,7 +345,7 @@ than discovering it at 13:59.
 | no `GPU:` line | `timeout 900 msft remote deploy --execute`, re-check; two red → no window |
 | queue row `failed` rc≠0 | `experiments list --status failed`, `log_path`, `remote logs --job` |
 | `config not committed` row `skipped` | commit the config, `experiments add <recipe>` again |
-| a note proposes an unknown recipe | the allow-list working; keep the prose, widen the catalog only with a measurement |
+| `notes_ignored` > 0 after `sync` | a note still carries `experiment_job:`; nothing was queued — file the board row, or ignore it |
 | `/workspace` < 10 GB free | report, no window, **STOP** |
 | unexpected file in `git status` | do not commit it; name it in the journal |
 
@@ -395,6 +407,6 @@ Stop conditions:
 
 - One collection run, drained to `memorized`, with the `report` line in the journal.
 - One chat question asked, distilled into a note, and the question line pruned or promoted.
-- At most one board row and one queue row, each with a stopping number.
+- At most one board row a day, with a plan file, a stopping number and its verdict written back.
 - The 13:00 window used on cheap recipes, or honestly skipped with the reason.
 - A tree with nothing untracked that the owner did not make.

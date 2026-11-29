@@ -178,8 +178,10 @@ Commit the plan as `docs(experiments): plan the <date> weekend — <n> items`.
 
 1. **A finished run to grade.** Any item in state `running` whose `at status <runId>` says
    `done` or `failed` → **GRADE** (finishing an item beats starting one).
-2. **The experiment queue.** `msft experiments list` has a `queued` row and the box is idle and
-   no drain is alive → **DISPATCH** the drain (lane L1).
+2. **An executable board row.** `at kanban next` names a row whose plan carries a catalog recipe
+   (or `msft experiments list` already holds a `queued` row from one) and the box is idle with no
+   drain alive → mark the row `In Progress` and **DISPATCH** the drain (lane L1). The queue row is
+   execution; the board row is the record — never queue a recipe no row describes.
 3. **The next campaign item.** First item in plan order with status `todo` or `failed`
    (one retry per item; `failures >= 2` → `blocked`) → **DISPATCH**.
 4. **The kanban board.** `at kanban next` names an experiment-shaped task → take it: move its
@@ -282,8 +284,13 @@ Prefer api/rss-backed sites (github, habr, hf); they need no browser. Exit 1 mea
 a measurement attached**, not a change: register it with
 
 ```bash
-at kanban add --title "…" --description "… — lever: <axis>; stopping: <n>" --keywords …
+at kanban add --title "…" --description "… — lever: <axis>; stopping: <n>" \
+  --keywords … --plan docs/plans/<T>-<slug>.md
 ```
+
+Every row gets a plan file: `at kanban lint` refuses a row whose plan does not resolve, and the
+plan is where the lever, the stopping number and (for a GPU item) the catalog recipe live. The
+board is the only queue — a hypothesis that is not a row does not exist.
 
 and end the tick. SURF never edits code. It is the state that keeps the weekend from ending with
 an empty board, and it is why the loop never idles.

@@ -1,19 +1,18 @@
-# The experiment queue: from a note's proposal to one run on the box
+# The experiment queue: execution for a board row
 
-`msft experiments` is the arrow the research loop was missing. `msft material` ends with a
-distilled note whose frontmatter carries one `experiment:` sentence; that sentence used to
-land in `docs/material/experiments.md` and stop there, because running it is a GPU decision
-and `AGENTS.md` governs the GPU. This queue makes the last step mechanical without making it
-unsupervised: a note may ask for one **recipe** — a run whose cost the repository has already
-measured — and a daily `tick` starts the cheapest queued recipe, one at a time, and records
-the verdict.
+`msft experiments` is the arrow between a decision and a run on the box. A **proposal** is a
+board row (`at kanban add … --plan docs/plans/<T>-<slug>.md`) whose plan names one **recipe** — a
+run whose cost this repository has already measured. The weekday window turns that row into a
+`queued` row, starts it, watches it, and writes the verdict back to the board. The queue is
+execution, never the record: `docs/material/experiments.md` is prose to read, and a proposal that
+is not a board row is not work.
 
 ```
-note frontmatter            catalog                    box
-experiment_job:  ──sync──▶  validate + price  ──▶  jobs row (queued)
+board row + plan            catalog                    box
+at kanban add --plan  ──▶  validate + price  ──▶  jobs row (queued)
                                     │                     │
-                            unknown recipe →          tick (cheapest first,
-                            dropped + counted          nothing while busy)
+                          recipe not in catalog →    tick (cheapest first,
+                          CatalogError at add        nothing while busy)
                                                           │
                                               msft remote signal <kind>
                                                           │
@@ -35,27 +34,25 @@ experiment: On smoke-qwen3.5-0.8b, train one epoch with load_in_4bit: true and o
 ```
 
 A **recipe** is a job: a kind the worker serves, a committed config, optional extra argv, an
-`est_minutes` measured from a real run, and one line saying what question it answers. The
-note may also carry a structured block — optional, because most notes have nothing that is
-worth a GPU:
+`est_minutes` measured from a real run, and one line saying what question it answers. A proposal
+becomes workable when its board plan names one:
 
-```yaml
-experiment_job:
-  recipe: smoke-train
-  hypothesis: a 4-bit first epoch loses less than 0.1 eval loss against bf16
+```bash
+.venv/bin/msft experiments add smoke-train \
+  --hypothesis "T42: a 4-bit first epoch loses less than 0.1 eval loss against bf16"
 ```
 
-`sync` reads the notes of one day, validates each block against the catalog, dedupes on
-`(origin, recipe)` — `origin` is `note:<slug>`, so re-running `sync` is free — and inserts a
-`queued` row. The prose `experiment:` line is untouched and still reaches `experiments.md`:
-the note stays readable, and the queue only ever holds things the repository already knows
-how to run.
+`add` validates the name against the catalog (`CatalogError`, exit 2, if it is not a recipe),
+dedupes on `(origin, recipe)` — `origin` is `manual:<id>` or `fallback:<day>` — and inserts a
+`queued` row; `tick` starts the cheapest one, one at a time, and records the verdict. `sync` no
+longer reads notes: a note that still carries `experiment_job:` is counted as `notes_ignored` and
+named on stderr, and nothing is queued (T41 closed that path on 2026-11-29).
 
-A day whose notes proposed nothing runnable is not allowed to become a silent no-op — that is
-the failure this queue exists to end. The catalog's top-level `fallback:` names the cheapest
-known-good recipe, queued **once per day** with `origin: fallback:<day>`; its row says in
-`origin` and `hypothesis` that no note asked for it, so a report can never read it as a research
-finding. Remove the key and an empty day stays empty.
+An empty queue is not allowed to become a silent no-op — that is the failure this queue exists to
+end. The catalog's top-level `fallback:` names the cheapest known-good recipe, queued **once per
+day** with `origin: fallback:<day>`; its row says in `origin` and `hypothesis` that no board row
+asked for it, so a report can never read it as a research finding. Remove the key and an empty day
+stays empty.
 
 ## Why the catalog is an allow-list
 
@@ -64,8 +61,8 @@ distiller is a language model reading blog posts; it will happily propose "fine-
 Qwen3.5-9B for three epochs" as a Tuesday idea. So the permission is the **recipe name**, not
 the sentence:
 
-- `sync` drops any recipe that is not a key in `configs/experiments/catalog.yaml` and counts
-  it as `unknown_recipe` — no exception, no job.
+- `add` refuses a recipe that is not a key in `configs/experiments/catalog.yaml`
+  (`CatalogError`, exit 2) — no exception, no job. The catalog gates the name, not a sentence.
 - `est_minutes` comes from the catalog, never from the note. The note's "~45 minutes" is a
   guess; the catalog's number is a measurement with its arithmetic in a comment.
 - The catalog is data in git, so widening the menu is a reviewable diff: a new recipe means a
@@ -136,7 +133,7 @@ docs/material/.state/experiments.lock  the script's flock target
 CREATE TABLE jobs (
   id TEXT PRIMARY KEY,          -- exp-20261112-1: readable in a log line, unique per day
   created_at TEXT NOT NULL,
-  origin TEXT NOT NULL,         -- note:<slug> | manual | recipe:<name>
+  origin TEXT NOT NULL,         -- manual | fallback:<day>
   recipe TEXT NOT NULL, kind TEXT NOT NULL, config TEXT, args TEXT NOT NULL,  -- args: JSON
   est_minutes REAL NOT NULL,    -- from the catalog, never from the note
   hypothesis TEXT,
@@ -202,7 +199,7 @@ What it guarantees:
   exits 0, because a cron job that fails on contention retries and storms.
 - **One line on stdout**, and it comes from `tick`, not from `report`: only `tick` knows
   whether the box was reachable, and `box unreachable: 3 queued` is exactly the fact a silent
-  13:00 cron would otherwise hide. `report` prints the same counters offline for a human.
+  08:05 cron would otherwise hide. `report` prints the same counters offline for a human.
 - **Exit 0 when nothing was due or the box was unreachable**, exit 1 only when a job actually
   failed, exit 2 for config/environment. That keeps the DM quiet on a green day and honest on
   a red one.
@@ -218,8 +215,9 @@ exec bash /home/boris/WORKSPACE/machinum-sft/scripts/experiments-daily.sh "$@"
 ```
 
 ```bash
-# weekdays, after the 13:00 research loop has produced the day's notes
-hermes cron create '0 15 * * 1-5' --name machinum-experiments-daily \
+# weekdays, inside the loop's 13:00-14:00 GPU window (and never later: a catch-up fire
+# outside the window would signal the box when the loop forbids it — keep --catch-up off)
+hermes cron create '0 13 * * 1-5' --name machinum-experiments-daily \
   --workdir /home/boris/WORKSPACE/machinum-sft --script experiments-daily.sh \
   --no-agent --deliver 'telegram:Boris Velichko (dm)'
 
@@ -232,7 +230,7 @@ hermes cron create '0 8-22/2 * * 6,0' --name machinum-experiments-weekend \
 Plain crontab equivalent:
 
 ```cron
-0 15 * * 1-5    cd /home/boris/WORKSPACE/machinum-sft && scripts/experiments-daily.sh 2>>$HOME/.local/state/experiments-daily.err.log
+0 13 * * 1-5    cd /home/boris/WORKSPACE/machinum-sft && scripts/experiments-daily.sh 2>>$HOME/.local/state/experiments-daily.err.log
 0 8-22/2 * * 6,0 cd /home/boris/WORKSPACE/machinum-sft && scripts/experiments-daily.sh 2>>$HOME/.local/state/experiments-daily.err.log
 ```
 
@@ -252,6 +250,19 @@ Environment overrides (the CLI reads them itself; the script only forwards the t
 | `MSFT_EXPERIMENTS_TIME_BUDGET` | `FIRE_CEILING_S`, 6600 s per fire |
 | `MSFT_REMOTE_HOST`, `MSFT_REMOTE_DIR` | from `configs/worker.local.yaml` |
 
+## Who files a row
+
+A **board row is the record; the queue row is how it is executed.** A proposal starts as
+`at kanban add --title … --plan docs/plans/<T>-<slug>.md`, whose plan names the catalog recipe, the
+hypothesis and the measured `est_minutes`. The weekday window (or the weekend loop) then runs
+`msft experiments add <recipe> --hypothesis "<T>: …"`, watches the tick, and writes rc, minutes and
+the artefact back into the board row and its plan.
+
+`msft experiments add` by hand is still the supported way to run a recipe that has no board row —
+it is an operator action, and the row it creates is queue-only. `sync` no longer reads a note's
+`experiment_job:` (T41, 2026-11-29): it counts the note as `notes_ignored`, logs one line naming the
+slug and the recipe, and queues nothing. A note is prose; the board row is what turns it into work.
+
 ## When a run is red
 
 | What you see | What it means | First command |
@@ -259,7 +270,7 @@ Environment overrides (the CLI reads them itself; the script only forwards the t
 | `box unreachable: 3 queued`, exit 0 | ssh failed or timed out: nothing was signalled and the rows went back to `queued` with the reason | `msft remote status --execute`, then `msft experiments list` and read `error` |
 | `N refused (config not committed)`, row `skipped` | the catalog names a config that is not in `HEAD` (or has uncommitted changes): the box runs a `git clone`, so this job would fail ten minutes later | `git status -- <config>`, commit and push, then `msft experiments tick --execute` |
 | exit 2, `unknown recipe '…'` | the note proposed a name that is not in the catalog, or the catalog is unreadable | `msft experiments catalog`; the note's `experiment_job.recipe` is the thing to fix |
-| `unknown_recipe` > 0 after `sync` | a note named an invented recipe; it was dropped, not queued | nothing — the prose line is still in `experiments.md`; broaden the catalog only if the idea is worth a measured recipe |
+| `notes_ignored` > 0 after `sync` | a note still carries `experiment_job:`; nothing was queued (T41) | file the board row that describes it (`at kanban add --plan …`) or ignore it; the prose stays in `experiments.md` |
 | `a job failed`, exit 1 | the remote stage exited non-zero | `msft experiments list --status failed`, then `msft remote logs --job <id>`; the row's `log_path` is the local tail |
 | row `failed`, `watch timed out` | the tick's `--time-budget` ran out while the job was still running on the box | `msft remote logs --job <id> --wait`; the box keeps running, the local record stopped |
 | row `failed`, `interrupted: a previous tick left this row running` | the watcher process died (cron killed, laptop asleep) and the box has no verdict | check the box with `msft remote status --execute`; re-queue with `msft experiments add <recipe>` if it still matters |

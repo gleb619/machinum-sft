@@ -250,8 +250,14 @@ docs/material/
                                 remainder waits for the next run)
   notes/<date>/<slug>.md        written by the agent: frontmatter + five sections
   INDEX.md                      table of memorized notes (date, title, site, score, experiment)
-  experiments.md                append-only list of concrete experiment proposals
+  experiments.md                append-only prose proposals — read by the loop, never a queue
 ```
+
+**A proposal is a board row, not a queue entry** (operator call, 2026-11-29). `distill` still
+writes prose into `experiments.md`, but the weekday loop turns the best proposal into
+`at kanban add … --plan docs/plans/<T>-<slug>.md`, and a queue row (`msft experiments add`) is only
+how that row is executed. Nothing reads `experiments.md` as a to-do list: a proposal that never
+reached the board is not work, and the board row — not the queue — is what carries the verdict.
 
 `slug` is 60 characters of the URL path, `[a-z0-9-]`, plus 8 hex characters of a sha1 of the
 URL: stable across runs, unique across sites. `normalize_text` strips
@@ -601,11 +607,11 @@ one-line wrapper that already exists:
 exec bash /home/boris/WORKSPACE/machinum-sft/scripts/material-daily.sh "$@"
 ```
 
-The job — 13:00 local, no LLM in the loop (`no_agent: true`), already created as
-`machinum-material-daily`:
+The job — 08:05 local, weekdays only (the weekend belongs to `experiments-loop.md`), no LLM in
+the loop (`no_agent: true`), already created as `machinum-material-daily`:
 
 ```bash
-hermes cron create '0 13 * * *' \
+hermes cron create '5 8 * * 1-5' \
   --name machinum-material-daily \
   --workdir /home/boris/WORKSPACE/machinum-sft \
   --script material-daily.sh \
@@ -613,7 +619,7 @@ hermes cron create '0 13 * * *' \
   --deliver 'telegram:Boris Velichko (dm)'
 ```
 
-`hermes cron list` should show it with `next_run_at` at the next 13:00. `--no-agent` matters
+`hermes cron list` should show it with `next_run_at` at the next 08:05. `--no-agent` matters
 twice: the run costs no model tokens, and stdout is delivered verbatim, so the report line is
 literally the message. On a non-zero exit Hermes sends an alert instead (with both streams),
 which is the red-path notification.
@@ -621,11 +627,11 @@ which is the red-path notification.
 Plain crontab equivalent, if the Hermes scheduler is not running (`hermes cron status`):
 
 ```cron
-0 13 * * * cd /home/boris/WORKSPACE/machinum-sft && scripts/material-daily.sh 2>>$HOME/.local/state/material-daily.err.log
+5 8 * * 1-5 cd /home/boris/WORKSPACE/machinum-sft && scripts/material-daily.sh 2>>$HOME/.local/state/material-daily.err.log
 ```
 
 stdout still reaches cron mail; stderr appends to the log. Either way the flock makes a
-catch-up run after a laptop that was asleep at 13:00 safe to fire next to a manual run.
+catch-up run after a laptop that was asleep at 08:05 safe to fire next to a manual run.
 
 First-time setup, once: `msft material seed` (the script does not seed — a daily run that
 silently creates a frontier hides a typo in `configs/material.yaml`), then
