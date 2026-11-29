@@ -57,6 +57,8 @@ MIN_TIME_BUDGET_S = 60
 TAIL_LINES = 40
 HYPOTHESIS_LIMIT = 300
 ERROR_LIMIT = 600
+# A row on a one-line report has room for the gist, not a git transcript; the DB keeps the cut.
+ERROR_LINE_LIMIT = 200
 # Exit code for "the box could not be reached", kept distinct from 2 (config) so the cron
 # script can report it and exit 0: an unreachable box is not a failed experiment.
 EXIT_UNREACHABLE = 4
@@ -141,6 +143,11 @@ def _trim(text: str | None, limit: int = ERROR_LIMIT) -> str:
     """Keep the end of a remote message, where the reason usually is."""
     value = (text or "").strip()
     return value if len(value) <= limit else "..." + value[-limit:]
+
+
+def _one_line(text: str | None, limit: int = ERROR_LINE_LIMIT) -> str:
+    """An error squeezed onto one report line: git and ssh wrap theirs, and a table cannot."""
+    return _trim(" ".join(str(text or "").split()), limit)
 
 
 # --- catalog --------------------------------------------------------------
@@ -720,6 +727,23 @@ def _git(repo: Path, args: list[str]) -> tuple[int, str]:
     return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
 
 
+def _pull_refusal(detail: str) -> str:
+    """Name the cause of a failed `git pull` on the box, because the two fixes are not alike.
+
+    "could not fast-forward" tells the operator to push; that is useless when the box merely has
+    an untracked file that upstream now tracks — the commit is already there, and the pull will
+    keep aborting until someone cleans the box. The guidance goes first: `_trim` keeps the end
+    of a long message, so the detail is capped to leave the guidance visible.
+    """
+    text = detail.lower()
+    if "untracked working tree file" in text or "would be overwritten by merge" in text:
+        return (
+            "box has an untracked file blocking the pull; clean or track it on the box, "
+            f"then re-tick: {_trim(detail, 300)}"
+        )
+    return f"box could not fast-forward (push the commit first): {_trim(detail, 300)}"
+
+
 def _signal(cfg: ExperimentsCfg, job: dict[str, Any]) -> dict[str, Any]:
     """Queue one job on the box. The seam the tests patch instead of opening an ssh session.
 
@@ -743,7 +767,7 @@ def _signal(cfg: ExperimentsCfg, job: dict[str, Any]) -> dict[str, Any]:
             return {
                 "ok": False,
                 "unreachable": rc in (127, 255),
-                "error": _trim(f"box could not fast-forward (push the commit first): {detail}"),
+                "error": _trim(_pull_refusal(detail)),
                 "returncode": rc,
             }
         result = deploy.signal(
@@ -1025,7 +1049,9 @@ def tick(
                     break
                 _finish(conn, str(job["id"]), "failed", None, error=error)
                 payload["failed"] += 1
-                payload["finished"].append({"id": job["id"], "status": "failed", "rc": None})
+                payload["finished"].append(
+                    {"id": job["id"], "status": "failed", "rc": None, "error": error}
+                )
                 continue
             outcome = _watch(cfg, job, deadline)
             _finish(
@@ -1037,9 +1063,10 @@ def tick(
                 log_path=outcome["log_path"],
                 metrics=outcome["metrics"],
             )
-            payload["finished"].append(
-                {"id": job["id"], "status": outcome["status"], "rc": outcome["rc"]}
-            )
+            entry = {"id": job["id"], "status": outcome["status"], "rc": outcome["rc"]}
+            if outcome["error"]:
+                entry["error"] = outcome["error"]
+            payload["finished"].append(entry)
             if outcome["status"] == "failed":
                 payload["failed"] += 1
             _log(
@@ -1090,6 +1117,7 @@ def _summary(cfg: ExperimentsCfg, day: str) -> dict[str, Any]:
                 "recipe": job["recipe"],
                 "status": job["status"],
                 "rc": job["rc"],
+                "error": job.get("error"),
                 "est_minutes": job["est_minutes"],
                 "actual_minutes": metrics.get("actual_minutes"),
             }
@@ -1115,11 +1143,13 @@ def report(cfg: ExperimentsCfg, day: str | None = None) -> dict[str, Any]:
 
 
 def _job_line(job: dict[str, Any]) -> str:
-    """One job as a row: id, recipe, kind, cost, and where it came from."""
-    return (
+    """One job as a row: id, recipe, kind, cost, where it came from, and why it stopped."""
+    line = (
         f"{job.get('status', '?'):<7} {job.get('id', ''):<20} {job.get('recipe', ''):<20}"
         f"{job.get('kind', ''):<9}{job.get('est_minutes', 0):>5} min  {job.get('origin', '')}"
     )
+    error = _one_line(job.get("error"))
+    return f"{line}  — {error}" if error else line
 
 
 def format_sync(payload: dict[str, Any]) -> str:
@@ -1190,7 +1220,8 @@ def format_tick(payload: dict[str, Any]) -> str:
             None,
         )
         cost = f" rc={item.get('rc')}" + (f" {est} min est" if est is not None else "")
-        parts.append(f"{item['id']} {item['status']}{cost}")
+        why = _one_line(item.get("error"))
+        parts.append(f"{item['id']} {item['status']}{cost}" + (f": {why}" if why else ""))
     if payload.get("refused"):
         parts.append(f"{len(payload['refused'])} refused (config not committed)")
     return f"experiments {day}: " + " · ".join(parts) + f" · {left}"
@@ -1202,10 +1233,15 @@ def format_report(payload: dict[str, Any]) -> str:
     last_text = "last: none"
     if last:
         actual = last.get("actual_minutes")
-        cost = f"{actual}/{last.get('est_minutes')} min" if actual is not None else "watch lost"
-        last_text = (
-            f"last {last.get('recipe')} {last.get('status')} rc={last.get('rc')} {cost}"
+        error = _one_line(last.get("error"))
+        # "watch lost" means a watch started and never returned; a row with a recorded error
+        # never got that far (a refused pull, a dead signal), and saying so hides the reason.
+        cost = (
+            f"{actual}/{last.get('est_minutes')} min"
+            if actual is not None
+            else (error or "watch lost")
         )
+        last_text = f"last {last.get('recipe')} {last.get('status')} rc={last.get('rc')} {cost}"
     return (
         f"experiments {payload.get('date')}: {payload.get('queued', 0)} queued · "
         f"{payload.get('running', 0)} running · {payload.get('done', 0)} done · "

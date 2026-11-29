@@ -568,6 +568,98 @@ def test_tick_leaves_the_row_queued_when_the_box_is_unreachable(
     assert "box unreachable: 1 queued" in experiments.format_tick(result)
 
 
+UNTRACKED_PULL = (
+    "error: The following untracked working tree files would be overwritten by merge:\n"
+    "\tconfigs/w6-misc.yaml\n"
+    "Please move or remove them before you merge.\nAborting"
+)
+
+
+def stub_pull(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    ok: bool,
+    returncode: int,
+    stderr: str = "",
+) -> None:
+    """Patch the box's `git pull` seam — `_signal` imports `deploy` lazily, so patching works."""
+    import msft.deploy as deploy
+
+    monkeypatch.setattr(deploy, "load_spec", lambda: deploy.WorkerSpec(host="user@box"))
+    monkeypatch.setattr(
+        deploy,
+        "pull",
+        lambda spec, execute=False: {
+            "executed": True,
+            "ok": ok,
+            "returncode": returncode,
+            "stdout": "",
+            "stderr": stderr,
+        },
+    )
+
+
+def test_signal_names_an_untracked_file_that_blocks_the_pull(
+    cfg: experiments.ExperimentsCfg, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub_pull(monkeypatch, ok=False, returncode=1, stderr=UNTRACKED_PULL)
+    job = experiments.add_job("cheap", cfg=cfg)
+
+    result = experiments._signal(cfg, job)
+
+    error = str(result["error"])
+    assert result["ok"] is False
+    assert "untracked file blocking the pull" in error
+    assert "configs/w6-misc.yaml" in error
+    assert "could not fast-forward" not in error
+
+
+def test_signal_keeps_the_generic_reason_for_other_pull_failures(
+    cfg: experiments.ExperimentsCfg, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub_pull(monkeypatch, ok=False, returncode=1, stderr="fatal: Not possible to fast-forward")
+    job = experiments.add_job("cheap", cfg=cfg)
+
+    result = experiments._signal(cfg, job)
+
+    assert "could not fast-forward" in str(result["error"])
+
+
+def test_tick_books_a_pull_aborted_by_an_untracked_file_with_its_reason(
+    cfg: experiments.ExperimentsCfg, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    queue(cfg, "cheap")
+    stub_pull(monkeypatch, ok=False, returncode=1, stderr=UNTRACKED_PULL)
+    monkeypatch.setattr(experiments, "_box_busy", lambda _cfg: False)
+    monkeypatch.setattr(experiments, "_sleep", lambda _seconds: None)
+
+    import msft.deploy as deploy
+
+    def no_signal(*args: object, **kwargs: object) -> dict[str, Any]:
+        raise AssertionError("a failed pull must refuse the job before signalling it")
+
+    monkeypatch.setattr(deploy, "signal", no_signal)
+
+    result = experiments.tick(cfg, budget=1, execute=True, day=DAY)
+
+    row = experiments.list_jobs(cfg=cfg)[0]
+    assert row["status"] == "failed"
+    assert row["rc"] is None
+    assert "untracked file blocking the pull" in (row["error"] or "")
+    assert result["failed"] == 1
+    assert "untracked" in result["finished"][0]["error"]
+    tick_line = experiments.format_tick(result)
+    assert "untracked" in tick_line
+    assert "watch lost" not in tick_line
+    report_line = experiments.format_report(experiments.report(cfg, day=DAY))
+    assert "untracked" in report_line
+    assert "watch lost" not in report_line
+    list_text = experiments.format_list(experiments.list_jobs(cfg=cfg))
+    assert "untracked" in list_text
+    # git's stderr is multi-line; the row must stay one row.
+    assert len(list_text.splitlines()) == 2
+
+
 def test_tick_reaps_a_row_a_dead_process_left_running(
     cfg: experiments.ExperimentsCfg, monkeypatch: pytest.MonkeyPatch
 ) -> None:
