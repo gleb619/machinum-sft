@@ -2,7 +2,10 @@
 
 `eval` scores a recorded file, `probe` smokes one model, this compares. Every candidate gets
 one deterministic request per case (``think: false``, ``temperature 0``, a fixed seed); the
-judge runs once afterwards, over the collected replies, so the GPU swaps models once.
+judge runs afterwards, over the collected replies, so the GPU swaps models once. Each reply is
+judged more than once (``--judge-samples``) because a judge verdict is a sample of a
+nondeterministic GPU program, not a function of its prompt: the same reply re-judged against a
+different candidate pool can move by one point (kanban T17).
 
 The report never claims a winner: the table has a sort order, and a model whose paired chrF
 difference from the leader straddles zero is marked ``≈``. ``docs/arena.md`` says why.
@@ -36,6 +39,11 @@ DEFAULT_SEED = 7
 DEFAULT_NUM_PREDICT = 4096
 DEFAULT_TIMEOUT_S = 300.0
 MAX_JUDGE_CHARS = 6000
+#: The judge answers with one small JSON object. Capping this stops a chatty judge from
+#: spending the candidate's 4096-token budget on nothing.
+JUDGE_MAX_TOKENS = 64
+#: Two samples make a flip inside one run visible; a reply whose samples agree costs no more.
+DEFAULT_JUDGE_SAMPLES = 2
 NOISE_CASES = 30
 
 #: The columns the leaders table ranks one model per axis on. Never summed, never weighted.
@@ -455,10 +463,26 @@ def judge_rows(
     cases: list[Case],
     *,
     timeout: float,
+    seed: int = DEFAULT_SEED,
+    samples: int = DEFAULT_JUDGE_SAMPLES,
+    judge_digest: str | None = None,
+    rubric_sha256: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Score every successful candidate reply with the judge; one row per call, no retries."""
+    """Score every successful candidate reply; ``samples`` judge calls per reply, no retries.
+
+    A judge verdict is a sample of a nondeterministic GPU program, not a pure function of its
+    prompt: the same byte-identical reply re-judged against a different candidate pool moved
+    from fidelity 5 to 4 in W2 vs W7 at temperature 0 (kanban T17). Sampling the judge twice
+    inside one run makes that visible — a reply whose samples disagree is flagged ``unstable``
+    and scored by their mean — and every row carries the reply hash plus the judge pin, so two
+    runs can be joined on what was actually judged instead of on a mean.
+
+    A failed or unparsable sample is still a row with ``judge_error``; it is never a zero and
+    the remaining samples are not used, because a half-judged reply cannot be compared.
+    """
     chat = probe.chat_url(url)
     by_name = {case.case: case for case in cases}
+    calls = max(1, int(samples))
     rows: list[dict[str, Any]] = []
     for model, model_rows in replies.items():
         for row in model_rows:
@@ -466,47 +490,58 @@ def judge_rows(
             case = by_name.get(str(row.get("case")))
             if not isinstance(reply, str) or case is None:
                 continue
+            base: dict[str, Any] = {
+                "case": row["case"],
+                "model": model,
+                "judge": judge,
+                "reply_sha256": hashlib.sha256(reply.encode("utf-8")).hexdigest(),
+            }
+            if judge_digest is not None:
+                base["judge_digest"] = judge_digest
+            if rubric_sha256 is not None:
+                base["rubric_sha256"] = rubric_sha256
             payload = {
                 "model": judge,
                 "think": False,
                 "stream": False,
                 "format": "json",
-                "options": {"temperature": 0},
+                "options": {
+                    "temperature": 0,
+                    "seed": seed,
+                    "num_predict": JUDGE_MAX_TOKENS,
+                },
                 "messages": [
                     {"role": "system", "content": JUDGE_SYSTEM},
                     {"role": "user", "content": judge_prompt(case, reply)},
                 ],
             }
-            try:
-                data = _post_json(chat, payload, timeout)
-                raw = probe._reply(data)
-            except Exception as exc:  # noqa: BLE001 - a judge failure is a row, not a crash
-                rows.append(
-                    {
-                        "case": row["case"],
-                        "model": model,
-                        "judge_error": f"{type(exc).__name__}: {exc}",
-                        "raw": "",
-                    }
-                )
+            scored: list[dict[str, int]] = []
+            failure: tuple[str, str] | None = None
+            for _ in range(calls):
+                try:
+                    data = _post_json(chat, payload, timeout)
+                    raw = probe._reply(data)
+                except Exception as exc:  # noqa: BLE001 - a judge failure is a row, not a crash
+                    failure = (f"{type(exc).__name__}: {exc}", "")
+                    break
+                parsed = metrics.parse_judge(raw)
+                if parsed is None:
+                    failure = ("unparsable judge reply", raw[:200])
+                    break
+                scored.append({"fidelity": parsed["fidelity"], "fluency": parsed["fluency"]})
+            if failure is not None:
+                rows.append({**base, "judge_error": failure[0], "raw": failure[1]})
                 continue
-            parsed = metrics.parse_judge(raw)
-            if parsed is None:
-                rows.append(
-                    {
-                        "case": row["case"],
-                        "model": model,
-                        "judge_error": "unparsable judge reply",
-                        "raw": raw[:200],
-                    }
-                )
-                continue
+            fidelities = [item["fidelity"] for item in scored]
+            fluencies = [item["fluency"] for item in scored]
             rows.append(
                 {
-                    "case": row["case"],
-                    "model": model,
-                    "fidelity": parsed["fidelity"],
-                    "fluency": parsed["fluency"],
+                    **base,
+                    "fidelity": _mean([float(value) for value in fidelities]),
+                    "fluency": _mean([float(value) for value in fluencies]),
+                    "samples": scored,
+                    "samples_n": len(scored),
+                    "unstable": len(set(fidelities)) > 1 or len(set(fluencies)) > 1,
                 }
             )
     return rows
@@ -674,14 +709,17 @@ def score(
 
 
 def _judge_stats(judge_rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Per-model fidelity/fluency lists from the successful judge rows."""
+    """Per-model fidelity/fluency lists plus the count of replies the judge could not repeat."""
     stats: dict[str, dict[str, Any]] = {}
     for row in judge_rows:
         if "judge_error" in row:
             continue
-        bucket = stats.setdefault(str(row["model"]), {"fidelity": [], "fluency": []})
+        bucket = stats.setdefault(
+            str(row["model"]), {"fidelity": [], "fluency": [], "unstable": 0}
+        )
         bucket["fidelity"].append(float(row["fidelity"]))
         bucket["fluency"].append(float(row["fluency"]))
+        bucket["unstable"] += int(bool(row.get("unstable")))
     return stats
 
 
@@ -761,7 +799,7 @@ def leaderboard(
     rows: list[dict[str, Any]] = []
     for model in models:
         stat = stats[model]
-        bucket = judged.get(model, {"fidelity": [], "fluency": []})
+        bucket = judged.get(model, {"fidelity": [], "fluency": [], "unstable": 0})
         fidelity = _mean(bucket["fidelity"])
         fluency = _mean(bucket["fluency"])
         pairs = [
@@ -780,6 +818,7 @@ def leaderboard(
                 "judge_mean": None if starred else _mean(pairs),
                 "judge_star": starred,
                 "judged": len(bucket["fidelity"]),
+                "judge_unstable": int(bucket["unstable"]),
                 "near_leader": False,
             }
         )
@@ -850,9 +889,32 @@ def leaderboard(
             f"{len(cases)} case(s): under {NOISE_CASES}, so the differences are within noise "
             "and the order is not a ranking"
         )
+    judged_total = sum(1 for row in judge_rows if "judge_error" not in row)
+    unstable_total = sum(1 for row in judge_rows if row.get("unstable"))
+    samples_n = max(
+        (int(row.get("samples_n") or 1) for row in judge_rows if "judge_error" not in row),
+        default=1,
+    )
     if judge_rows:
         notes.append(
             "the judge run is not retried: an unparsed judge reply is a failed row, not a zero"
+        )
+        if samples_n > 1:
+            notes.append(
+                f"the judge scored every reply {samples_n} time(s) and the row value is their "
+                f"mean; {unstable_total} of {judged_total} judged reply/replies disagreed "
+                "(shown as ±n in the judge cell) — a flip on the same reply is judge noise, "
+                "not model signal"
+            )
+        else:
+            notes.append(
+                "the judge scored every reply once: one verdict is a sample, and the same reply "
+                "re-judged against a different candidate pool can move by ±1; pass "
+                f"--judge-samples {DEFAULT_JUDGE_SAMPLES} to measure that"
+            )
+        notes.append(
+            "judge.jsonl carries reply_sha256 and the judge pin (judge_digest, rubric_sha256): "
+            "join two runs on those before reading a judge delta as model signal"
         )
     else:
         notes.append("no judge: fidelity and fluency are not measured")
@@ -897,6 +959,9 @@ def leaderboard(
         "leaders": leaders,
         "self_judge": self_judge,
         "judge_ran": bool(judge_rows),
+        "judge_samples": samples_n if judge_rows else 0,
+        "judge_judged": judged_total,
+        "judge_unstable": unstable_total,
         "rows": rows,
         "notes": notes,
     }
@@ -999,8 +1064,10 @@ def format_report(board: dict[str, Any]) -> str:
     n_ref = board["n_ref"]
     n_contract = board.get("n_contract", 0)
     judged_total = sum(int(row["judged"]) for row in board["rows"])
+    unstable_total = int(board.get("judge_unstable") or 0)
     if board["judge_ran"]:
-        judge_header = f"judge f/f (judged {judged_total})"
+        suffix = f", ±{unstable_total}" if unstable_total else ""
+        judge_header = f"judge f/f (judged {judged_total}{suffix})"
     else:
         judge_header = "judge f/f (judged 0)"
     header = [
@@ -1033,10 +1100,12 @@ def format_report(board: dict[str, Any]) -> str:
     for row in board["rows"]:
         if board["judge_ran"] and row["judged"]:
             star = "*" if row["judge_star"] else ""
+            unstable = int(row.get("judge_unstable") or 0)
+            spread = f", ±{unstable}" if unstable else ""
             judge_cell = (
                 f"{_format_optional(row['judge_fidelity'], 2)}/"
                 f"{_format_optional(row['judge_fluency'], 2)}"
-                f" ({row['judged']}/{row['answered']}){star}"
+                f" ({row['judged']}/{row['answered']}{spread}){star}"
             )
         else:
             judge_cell = "-"
@@ -1073,7 +1142,12 @@ def format_report(board: dict[str, Any]) -> str:
 
 
 def _plan(
-    url: str, models: list[str], cases: list[Case], judge: str | None, out: Path
+    url: str,
+    models: list[str],
+    cases: list[Case],
+    judge: str | None,
+    out: Path,
+    judge_samples: int,
 ) -> dict[str, Any]:
     """What a real run would spend, without touching the endpoint."""
     usable = sum(1 for case in cases if case.error is None)
@@ -1087,7 +1161,8 @@ def _plan(
         "contract_cases": sum(1 for case in cases if case.expect is not None),
         "tasks": sorted({case.task for case in cases if case.task is not None}),
         "candidate_requests": usable * len(models),
-        "judge_calls": usable * len(models) if judge else 0,
+        "judge_samples": judge_samples if judge else 0,
+        "judge_calls": usable * len(models) * judge_samples if judge else 0,
         "out": str(out),
         "ok": True,
     }
@@ -1095,6 +1170,8 @@ def _plan(
 
 def format_plan(plan: dict[str, Any]) -> str:
     """The `--dry-run` text: what would be sent, to whom, and where it would land."""
+    samples = int(plan.get("judge_samples") or 0)
+    judge_note = f" ({samples} per reply)" if samples > 1 else ""
     lines = [
         "arena dry run: no request was made",
         f"  endpoint: {plan['endpoint']}",
@@ -1103,7 +1180,7 @@ def format_plan(plan: dict[str, Any]) -> str:
         f"  contract cases: {plan.get('contract_cases', 0)}",
         f"  tasks: {', '.join(plan.get('tasks') or []) or '-'}",
         f"  candidate requests: {plan['candidate_requests']}",
-        f"  judge calls: {plan['judge_calls']}",
+        f"  judge calls: {plan['judge_calls']}{judge_note}",
         f"  out: {plan['out']}",
     ]
     return redact("\n".join(lines))
@@ -1195,6 +1272,7 @@ def run(
     allow_self_judge: bool = False,
     seed: int = DEFAULT_SEED,
     num_predict: int = DEFAULT_NUM_PREDICT,
+    judge_samples: int = DEFAULT_JUDGE_SAMPLES,
     timeout: float = DEFAULT_TIMEOUT_S,
     out: Path | str | None = None,
     dry_run: bool = False,
@@ -1214,9 +1292,11 @@ def run(
         raise MsftError(
             f"judge {judge} is also a candidate; pass --allow-self-judge to run it anyway"
         )
+    if int(judge_samples) < 1:
+        raise MsftError("--judge-samples must be at least 1")
     out_dir = Path(out) if out is not None else _default_out()
     if dry_run:
-        return _plan(url, names, resolved, judge, out_dir)
+        return _plan(url, names, resolved, judge, out_dir, int(judge_samples))
 
     wanted = list(dict.fromkeys(names + ([judge] if judge else [])))
     digests = preflight(url, wanted, timeout=timeout)
@@ -1237,7 +1317,22 @@ def run(
         answered = sum(1 for row in replies[name] if isinstance(row.get("reply"), str))
         _log(f"arena {name}: {answered}/{len(resolved)} answered in {walls[name]:.1f}s")
 
-    judged = judge_rows(url, judge, replies, resolved, timeout=timeout) if judge else []
+    rubric_sha256 = hashlib.sha256(JUDGE_SYSTEM.encode("utf-8")).hexdigest()
+    judged = (
+        judge_rows(
+            url,
+            judge,
+            replies,
+            resolved,
+            timeout=timeout,
+            seed=seed,
+            samples=int(judge_samples),
+            judge_digest=digests.get(judge),
+            rubric_sha256=rubric_sha256,
+        )
+        if judge
+        else []
+    )
     board = leaderboard(names, replies, resolved, judged, self_judge=self_judge, rank_by=rank_by)
 
     replies_dir = out_dir / "replies"
@@ -1260,13 +1355,28 @@ def run(
         "models": [{"name": name, "digest": digests.get(name)} for name in names],
         "judge": judge,
         "judge_digest": digests.get(judge) if judge else None,
-        "rubric_sha256": hashlib.sha256(JUDGE_SYSTEM.encode("utf-8")).hexdigest(),
+        "rubric_sha256": rubric_sha256,
         "system": system,
         "request": {
             "think": False,
             "stream": False,
             "options": {"temperature": 0, "seed": seed, "num_predict": num_predict},
         },
+        "judge_request": (
+            {
+                "think": False,
+                "stream": False,
+                "format": "json",
+                "samples": int(judge_samples),
+                "options": {
+                    "temperature": 0,
+                    "seed": seed,
+                    "num_predict": JUDGE_MAX_TOKENS,
+                },
+            }
+            if judge
+            else None
+        ),
         "cases_sha256": _sha256_file(cases_path),
         "git": _git_state(),
         "wall_s": walls,

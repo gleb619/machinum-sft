@@ -46,8 +46,8 @@ Each column answers one question; none of them is "quality".
 | `chrF` | per case, mean over referenced cases | character n-gram F<sub>β</sub>: `P` and `R` from matched n-grams for n = 1..6, `F = (1+β²)PR/(β²P+R)` | word order past six characters, meaning |
 | `BLEU` | corpus, over referenced cases | `100 · BP · exp(meanₙ ln pₙ)`, `p₁ = m₁/t₁`, `pₙ = (mₙ+1)/(tₙ+1)`, `BP = exp(1 − r/c)` when `c ≤ r` | synonyms, recall, meaning |
 | `glossary` | per case with terms | fraction of the expected Russian terms that appear as substrings | whether the term is used correctly |
-| `judge fidelity` | per judged reply | 1–5: is the source meaning preserved | everything the judge model cannot see |
-| `judge fluency` | per judged reply | 1–5: is the Russian natural | fidelity by construction |
+| `judge fidelity` | per judged reply | 1–5, mean of the `--judge-samples` calls: is the source meaning preserved | everything the judge model cannot see |
+| `judge fluency` | per judged reply | 1–5, mean of the `--judge-samples` calls: is the Russian natural | fidelity by construction |
 | `mixed_script` | per reply, summed | tokens containing letters from two scripts (the `палубный甲板` failure) | correctness |
 | `source_leak` | per reply, summed | reply lines identical to a source line | paraphrase quality |
 | `cyrillic_ratio` | per reply, mean | Cyrillic letters / all letters | everything else |
@@ -174,8 +174,30 @@ The judge is one more model behind the same endpoint. For every successful candi
 receives `SOURCE`, an optional `REFERENCE (may be imperfect)`, and `CANDIDATE`, each cut to
 6 000 characters, and is asked for JSON only. It **never sees a model name** — the request
 contains the text, not the tag — so it cannot reward the bigger or the familiar name. It runs
-once, after every candidate has finished, so the GPU swaps models once rather than once per
-case.
+after every candidate has finished, so the GPU swaps models once rather than once per case.
+
+**A judge verdict is a sample, not a function.** The request carries the same pin as a
+candidate — `think: false`, `stream: false`, `temperature 0`, `--seed`, `format: json` and a
+64-token cap — but at temperature 0 the sampler is greedy, so the seed changes nothing: the
+remaining variation is GPU arithmetic. The same byte-identical reply re-judged against a
+different candidate pool moved `legal-notice` fidelity from 5 (W2) to 4 (W7) with the same
+`gpt-oss:20b` digest and the same rubric (kanban T17). A cross-pool judge delta of one point is
+therefore **not model signal**.
+
+Each reply is judged `--judge-samples N` times (default 2). `judge.jsonl` keeps one row per
+judged reply with:
+
+- `samples`: every `{fidelity, fluency}` the judge returned;
+- `fidelity` / `fluency`: the mean of those samples, which is what the table averages;
+- `unstable: true` when the samples disagree, shown as `±n` in the judge cell and counted in the
+  notes — the case the judge cannot score the same way twice is reported, not hidden;
+- `reply_sha256`, `judge`, `judge_digest` and `rubric_sha256`: the pin, so two runs can be joined
+  on **(judge digest, rubric, case, reply hash)** before a judge delta is read as a model
+  difference. Joining on the mean alone is what produced T17.
+
+`--judge-samples 1` restores one call per reply and makes the report say that a single verdict
+is a sample. Every sample still costs one judge call; the dry run counts them
+(`judge calls: replies × N`).
 
 The judge may not be a candidate. A model asked to rate itself scores itself high, and in a
 two-model arena that is enough to decide the table. The run refuses (exit 2) unless
@@ -211,12 +233,18 @@ zero would quietly reward a model whose replies the judge could not read.
 - **Thinking models.** Every request carries `think: false`, `stream: false`,
   `options.temperature = 0` and the `--seed` / `--num-predict` you passed. If a model thinks
   anyway, `thinking_chars` records the length so the transcript is not invisible.
+- **Judge stability.** A judge verdict is not reproducible across candidate pools: temperature 0
+  makes the sampler greedy, not the GPU bit-exact, and W7 re-judged a byte-identical reply to a
+  different score than W2 (T17). The default two samples flag a reply the judge cannot repeat
+  (`unstable`, `±n`), and `judge.jsonl` carries the reply hash and judge pin so two runs can be
+  joined on what was judged. Compare means across pools only after that join.
 - **Moving targets.** ollama tags move. `meta.json` records the digest of every model and of
   the judge at the moment of the run; the same command tomorrow may load different bytes.
 - **Determinism.** `temperature 0` and a fixed seed make a run repeatable in practice, not
   bit-exact: GPU kernels, batching and library versions still change the arithmetic.
 - **The judge is a model.** Its 1–5 scores carry its own biases, its language preferences and
-  its context window. They are one column, not ground truth.
+  its context window. They are one column, not ground truth, and a single call is a sample of a
+  nondeterministic program — hence `--judge-samples` and the `unstable` flag.
 
 ## Cases
 
@@ -278,12 +306,13 @@ out/arena/<UTC stamp>/
   cases.jsonl                 the resolved case set, one object per line (keeps `task`, `expect`)
   replies/<slug>.jsonl        one row per case; a valid `msft eval --predictions` input, with
                               `task`, `contract` and `contract_violations` on each scored row
-  judge.jsonl                 one row per judge call (scores, or judge_error + raw[:200])
+  judge.jsonl                 one row per judged reply: the sample scores, their mean, the
+                              reply hash, the judge pin, `unstable`, or judge_error + raw[:200]
   leaderboard.json            the table, the leaders, the per-task means, the notes, the sort key
   leaderboard.md              the leaders table, the model table and the per-task table
   meta.json                   redacted endpoint, model digests, judge, rubric hash, system,
-                              request options, cases hash, git commit + dirty flag,
-                              wall seconds per model, case count, n_ref, n_contract
+                              candidate and judge request options, cases hash, git commit +
+                              dirty flag, wall seconds per model, case count, n_ref, n_contract
 ```
 
 `<slug>` is the model tag with `:` and `/` replaced by `_`. Two models whose tags collide as
@@ -293,7 +322,7 @@ file names are a usage error, not a silent overwrite.
 
 | code | meaning |
 | --- | --- |
-| 0 | every model answered every case, and every judge call parsed |
+| 0 | every model answered every case, and every judge sample parsed |
 | 1 | a request or a judge row failed; the report is still written |
 | 2 | usage or configuration: no endpoint, unknown model, no cases, both `--cases` and `--prompt`, self-judge without `--allow-self-judge`, duplicate case name, colliding model tags |
 

@@ -477,6 +477,7 @@ def _cmd_arena(cfg: RunConfig | None, args: argparse.Namespace) -> int:
             allow_self_judge=bool(args.allow_self_judge),
             seed=args.seed,
             num_predict=args.num_predict,
+            judge_samples=args.judge_samples,
             timeout=args.timeout,
             out=args.out,
             dry_run=bool(args.dry_run),
@@ -1467,6 +1468,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_arena.add_argument("--seed", type=int, default=7, help="sampling seed (default: 7)")
     p_arena.add_argument(
         "--num-predict", type=int, default=4096, help="max output tokens (default: 4096)"
+    )
+    p_arena.add_argument(
+        "--judge-samples",
+        type=int,
+        default=2,
+        metavar="N",
+        help=(
+            "judge calls per reply (default: 2); the value is their mean, and replies whose "
+            "samples disagree are marked ±n because a flip on the same reply is judge noise"
+        ),
     )
     p_arena.add_argument(
         "--timeout",

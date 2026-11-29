@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -55,12 +56,18 @@ class Seam:
         self.gets: list[str] = []
         self.reply = default_reply
         self.errors: dict[str, str] = {}
+        # Judge replies consumed in order, so a test can make the same reply score differently.
+        self.judge_scores: list[tuple[int, int]] = []
 
     def post(self, url: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
         self.posts.append(payload)
         model = str(payload.get("model"))
         if model in self.errors:
             raise MsftError(self.errors[model])
+        if payload.get("format") == "json" and self.judge_scores:
+            fidelity, fluency = self.judge_scores.pop(0)
+            content = json.dumps({"fidelity": fidelity, "fluency": fluency})
+            return {"message": {"content": content}}
         return self.reply(payload)
 
     def get(self, url: str, timeout: float) -> dict[str, Any]:
@@ -733,7 +740,11 @@ def test_judge_runs_after_every_candidate(monkeypatch: pytest.MonkeyPatch, tmp_p
         judge="j:1",
         out=tmp_path / "out",
     )
-    assert [payload["model"] for payload in seam.posts] == ["a:1", "b:1", "j:1", "j:1"]
+    # Two candidates x one case, then DEFAULT_JUDGE_SAMPLES judge calls per reply.
+    calls = arena.DEFAULT_JUDGE_SAMPLES
+    assert [payload["model"] for payload in seam.posts] == (
+        ["a:1", "b:1"] + ["j:1"] * (2 * calls)
+    )
     assert seam.posts[-1]["format"] == "json"
     assert board["ok"] is True
     assert board["judge_ran"] is True
@@ -785,6 +796,112 @@ def test_judge_prompt_never_contains_a_model_name(monkeypatch: pytest.MonkeyPatc
     assert "SOURCE:" in text and "CANDIDATE:" in text
     assert payload["think"] is False
     assert payload["options"]["temperature"] == 0
+
+
+def test_judge_request_is_pinned_like_the_candidates(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """meta.json recorded `seed: 7` for the whole run while the judge got only `temperature 0`."""
+    seam = install(monkeypatch)
+    cases = write_cases(tmp_path, CASE)
+    arena.run(
+        endpoint="http://ollama.test",
+        models=["a:1"],
+        cases=cases,
+        judge="j:1",
+        seed=11,
+        out=tmp_path / "out",
+    )
+    judge_payloads = [payload for payload in seam.posts if payload.get("format") == "json"]
+    assert len(judge_payloads) == arena.DEFAULT_JUDGE_SAMPLES
+    for payload in judge_payloads:
+        assert payload["options"] == {
+            "temperature": 0,
+            "seed": 11,
+            "num_predict": arena.JUDGE_MAX_TOKENS,
+        }
+    meta = json.loads((tmp_path / "out" / "meta.json").read_text(encoding="utf-8"))
+    assert meta["request"]["options"]["seed"] == 11
+    assert meta["judge_request"]["options"]["seed"] == 11
+    assert meta["judge_request"]["samples"] == arena.DEFAULT_JUDGE_SAMPLES
+
+
+def test_judge_samples_agree_into_one_row_with_the_reply_hash(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seam = install(monkeypatch)
+    seam.judge_scores = [(4, 5), (4, 5)]
+    cases = write_cases(tmp_path, CASE)
+    board = arena.run(
+        endpoint="http://ollama.test",
+        models=["a:1"],
+        cases=cases,
+        judge="j:1",
+        out=tmp_path / "out",
+    )
+    rows = [
+        json.loads(line)
+        for line in (tmp_path / "out" / "judge.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert len(rows) == 1, "one row per judged reply, not one per judge call"
+    row = rows[0]
+    assert (row["fidelity"], row["fluency"]) == (4.0, 5.0)
+    assert row["samples"] == [
+        {"fidelity": 4, "fluency": 5},
+        {"fidelity": 4, "fluency": 5},
+    ]
+    assert row["samples_n"] == 2
+    assert row["unstable"] is False
+    assert row["judge"] == "j:1"
+    assert row["judge_digest"] == "sha256:jjj"
+    assert row["rubric_sha256"] == hashlib.sha256(arena.JUDGE_SYSTEM.encode()).hexdigest()
+    assert row["reply_sha256"] == hashlib.sha256("Привет.".encode()).hexdigest()
+    assert board["judge_unstable"] == 0
+    assert board["judge_samples"] == 2
+
+
+def test_judge_disagreement_is_flagged_not_silently_averaged(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """W7 saw legal-notice flip 5 → 4 on a byte-identical reply: that must be visible."""
+    seam = install(monkeypatch)
+    seam.judge_scores = [(5, 5), (4, 4)]
+    cases = write_cases(tmp_path, CASE)
+    board = arena.run(
+        endpoint="http://ollama.test",
+        models=["a:1"],
+        cases=cases,
+        judge="j:1",
+        out=tmp_path / "out",
+    )
+    row = json.loads(
+        (tmp_path / "out" / "judge.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    )
+    assert (row["fidelity"], row["fluency"]) == (4.5, 4.5)
+    assert row["unstable"] is True
+    assert board["judge_unstable"] == 1
+    assert board["rows"][0]["judge_unstable"] == 1
+    report = arena.format_report(board)
+    assert "1 of 1 judged reply/replies disagreed" in report
+    assert "±1" in report
+
+
+def test_one_judge_sample_says_the_verdict_is_a_sample(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seam = install(monkeypatch)
+    cases = write_cases(tmp_path, CASE)
+    board = arena.run(
+        endpoint="http://ollama.test",
+        models=["a:1"],
+        cases=cases,
+        judge="j:1",
+        judge_samples=1,
+        out=tmp_path / "out",
+    )
+    assert len([payload for payload in seam.posts if payload.get("format") == "json"]) == 1
+    assert board["judge_samples"] == 1
+    assert "scored every reply once" in " ".join(board["notes"])
 
 
 def test_unparsable_judge_reply_is_a_row_not_a_crash(
@@ -894,6 +1011,18 @@ def test_cli_exit_1_when_a_request_fails(
             "--endpoint",
             "http://ollama.test",
         ],
+        [
+            "--models",
+            "a:1",
+            "--prompt",
+            "x",
+            "--judge",
+            "j:1",
+            "--judge-samples",
+            "0",
+            "--endpoint",
+            "http://ollama.test",
+        ],
     ],
 )
 def test_cli_exit_2_on_usage_errors(
@@ -958,7 +1087,8 @@ def test_dry_run_calls_neither_seam(
     text = capsys.readouterr().out
     assert code == 0
     assert "candidate requests: 2" in text
-    assert "judge calls: 2" in text
+    assert f"judge calls: {2 * arena.DEFAULT_JUDGE_SAMPLES}" in text
+    assert f"({arena.DEFAULT_JUDGE_SAMPLES} per reply)" in text
     assert redact(str(tmp_path / "out")) in text
 
 
