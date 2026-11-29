@@ -16,7 +16,7 @@ must name the method it expected.
 ## Time
 
 Planned: 45m
-Estimated: -
+Estimated: 11m15s
 
 ## Steps
 
