@@ -29,7 +29,8 @@ seed ─▶ run ─▶ distill ─▶ memorize ─▶ report
 
 Each arrow is one CLI command, and each is safe to re-run: the same URL never becomes two
 items, the same page path never becomes two notes. There is no daemon and no scheduler
-inside the CLI — `scripts/material-daily.sh` plus one cron line is the scheduler.
+inside the CLI — `scripts/material-daily.sh` plus one cron line is the scheduler. The
+weekday prompt that drives it is [material-loop.md](material-loop.md).
 
 ### State machine
 

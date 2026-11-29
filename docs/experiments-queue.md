@@ -108,6 +108,10 @@ The rule lives in `msft.experiments.schedule_budget` and the script reaches it w
 `tick --budget auto`, so there is exactly one implementation and a test can inject the day
 (`2026-11-14` is a Saturday). `--budget 0` also means drain; `--budget 3` is three jobs.
 
+The weekend that spends those six-hour fires — draining this queue, training a candidate,
+arenaing it against the incumbent and journalling the verdict — is
+[experiments-loop.md](experiments-loop.md), the `/loop` tick prompt.
+
 **Single-GPU serialisation is not a flag.** The box serves one job at a time by design (two
 trainings on one 16 GB card is an OOM, not a speed-up), and `tick` refuses to start anything
 while a job sits in `.worker/running/` — the same check `remote run --tmux` refuses on. A row
