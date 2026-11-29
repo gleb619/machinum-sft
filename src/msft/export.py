@@ -1,11 +1,14 @@
 """Create (and optionally push) an ollama model from a GGUF: `msft export`.
 
-This replaces ``scripts/ollama-export.sh``. Two rules from the first real run are load-bearing:
+This replaces ``scripts/ollama-export.sh``. Three rules from the first real run are load-bearing:
 
 * the Modelfile carries **no** ``TEMPLATE`` — the GGUF has the tokenizer's own chat template, and
   a hand-copied one once made a Qwen model answer in Gemma's format and narrate its reasoning;
 * a bare model name pushes to ``library/``, which nobody owns, so ``--push`` requires
-  ``--namespace``.
+  ``--namespace``;
+* without ``--config`` the provenance sidecar is the only evidence that the file is the model its
+  name claims, so an absent sidecar stops the export; ``--allow-unverified`` is the deliberate
+  opt-out. A 516 MB 0.8B Q4 once shipped as ``model-4b.gguf`` because 500 MB was the only floor.
 """
 
 from __future__ import annotations
@@ -76,8 +79,29 @@ def _digest(value: Any) -> str:
     return f"{text[:8]}…" if text else "<missing>"
 
 
+def _record_floor(record: dict[str, Any]) -> tuple[int | None, int | None, str | None]:
+    """The GGUF floor a sidecar implies for itself, from the f16 it was quantized from.
+
+    The band is `msft verify`'s, keyed by the recorded method, so a sidecar that vouches for a
+    4B f16 cannot also vouch for a 0.8B Q4 sitting in the same ``out/``. Returns
+    ``(floor, f16_bytes, method)``, all None when the sidecar records no usable f16 size.
+    """
+    f16 = record.get("f16")
+    f16_bytes = f16.get("bytes") if isinstance(f16, dict) else None
+    if not isinstance(f16_bytes, int) or isinstance(f16_bytes, bool) or f16_bytes <= 0:
+        return None, None, None
+    quantize = record.get("quantize")
+    recorded_method = quantize.get("method") if isinstance(quantize, dict) else None
+    method = str(recorded_method) if recorded_method else None
+    from msft import verify
+
+    band_min = verify._ratio_band(method)[1][0]
+    return int(f16_bytes * band_min), f16_bytes, method
+
+
 def _provenance_check(path: Path) -> dict[str, Any]:
     """Compare the GGUF on disk with its sidecar, independently of any run config."""
+    no_evidence = {"min_bytes": None, "f16_bytes": None, "method": None}
     record, reason = provenance.load(path)
     if record is None and reason == "absent":
         return {
@@ -87,12 +111,14 @@ def _provenance_check(path: Path) -> dict[str, Any]:
                 "was not produced by msft quantize — provenance not checked"
             ),
             "commit": None,
+            **no_evidence,
         }
     if record is None:
         return {
             "status": "unreadable",
             "detail": f"refusing to export {path.name}: its provenance sidecar is {reason}",
             "commit": None,
+            **no_evidence,
         }
     recorded = record.get("gguf") if isinstance(record.get("gguf"), dict) else {}
     actual_bytes = path.stat().st_size
@@ -110,12 +136,50 @@ def _provenance_check(path: Path) -> dict[str, Any]:
             f"`msft quantize --execute`, or delete {provenance.sidecar_path(path).name} if "
             "you accept the risk."
         )
-        return {"status": "mismatch", "detail": detail, "commit": commit}
+        return {
+            "status": "mismatch",
+            "detail": detail,
+            "commit": commit,
+            **no_evidence,
+        }
+    floor, f16_bytes, method = _record_floor(record)
     return {
         "status": "ok",
         "detail": f"sidecar matches {path.name}",
         "commit": commit,
+        "min_bytes": floor,
+        "f16_bytes": f16_bytes,
+        "method": method,
     }
+
+
+def _require_evidence(
+    path: Path, size: int, prov: dict[str, Any], *, allow_unverified: bool
+) -> None:
+    """Refuse a config-less export that nothing on disk identifies.
+
+    ``--config`` is what brings the model_type and size-band checks; without it the sidecar is the
+    only evidence that this file is the model its name claims, so an absent one is a refusal, not
+    a warning. ``MIN_GGUF_BYTES`` alone shipped a 516 MB 0.8B Q4 as ``model-4b.gguf``.
+    """
+    if prov["status"] == "absent":
+        if allow_unverified:
+            return
+        raise MsftError(
+            f"refusing to export {path.name}: no provenance sidecar "
+            f"({provenance.sidecar_path(path).name}) and no --config, so nothing on disk says "
+            "this GGUF is the model its name claims. Pass --config configs/<run>.yaml to gate "
+            "the export on `msft verify`, or --allow-unverified to ship it anyway."
+        )
+    floor = prov["min_bytes"]
+    if prov["status"] == "ok" and floor and size < floor:
+        raise MsftError(
+            f"refusing {path.name}: {_size_label(size)} is under the {_size_label(floor)} floor "
+            f"its own provenance sidecar implies ({prov['method'] or 'Q4_K_S'} of a "
+            f"{_size_label(prov['f16_bytes'] or 0)} f16 model). The sidecar and the GGUF are "
+            "different models: re-run `msft quantize --execute`, or export with --config "
+            "for the full verify gate."
+        )
 
 
 def build_modelfile(source: str) -> str:
@@ -189,11 +253,15 @@ def run(
     push: bool = False,
     container: str = DEFAULT_CONTAINER,
     config: RunConfig | None = None,
+    allow_unverified: bool = False,
 ) -> dict[str, Any]:
     """Create ``name`` from ``gguf`` in ollama; returns a JSON-serialisable result.
 
     When ``config`` is given, `msft verify` must pass first: an artifact that fails its own
     checks must never reach ``ollama create`` and look healthy in ``ollama list``.
+
+    When it is not, the GGUF must carry its provenance sidecar, which says what was quantized
+    into it; ``allow_unverified`` exports a sidecar-less file anyway.
     """
     path = Path(gguf)
     if not path.is_file():
@@ -207,7 +275,8 @@ def run(
         )
     size = path.stat().st_size
     # With a config, verify's band against the merged weights replaces this fixed floor: it is
-    # the same rule for a 0.8B smoke run and a 12B release.
+    # the same rule for a 0.8B smoke run and a 12B release. Without one it is only the
+    # last-resort floor; _require_evidence raises it to the size the sidecar vouches for.
     if config is None and size < MIN_GGUF_BYTES:
         raise MsftError(
             f"refusing {path}: {_size_label(size)} is not a finished quant "
@@ -217,6 +286,8 @@ def run(
     use_container = bool(container)
     binary = "docker" if use_container else "ollama"
     prov = _provenance_check(path)
+    if config is None:
+        _require_evidence(path, size, prov, allow_unverified=allow_unverified)
     if prov["status"] == "absent":
         _log(f"warning: {prov['detail']}")
 

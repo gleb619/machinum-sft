@@ -67,9 +67,29 @@ def small_floor(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(export.shutil, "which", lambda name: f"/usr/bin/{name}")
 
 
-def gguf_file(tmp_path: Path, size: int = 20, name: str = "model-4b.gguf") -> Path:
+def gguf_file(
+    tmp_path: Path,
+    size: int = 20,
+    name: str = "model-4b.gguf",
+    sidecar: bool = True,
+) -> Path:
+    """A GGUF on disk, with its matching sidecar unless asked not to.
+
+    An export with no config is refused when the sidecar is missing, so the fixtures that walk the
+    docker sequence need an artifact the evidence gate accepts.
+    """
     path = tmp_path / name
     path.write_bytes(b"g" * size)
+    if sidecar:
+        write_record(tmp_path, path)
+    return path
+
+
+def sparse_gguf(tmp_path: Path, mb: int = 520, name: str = "model-4b.gguf") -> Path:
+    """A GGUF over the production 500 MB floor, as a sparse file so the test costs no disk."""
+    path = tmp_path / name
+    with path.open("wb") as handle:
+        handle.truncate(mb * 1000 * 1000)
     return path
 
 
@@ -389,8 +409,9 @@ def write_record(
     *,
     recorded_bytes: int | None = None,
     recorded_sha: str | None = None,
+    f16_bytes: int | None = None,
 ) -> dict[str, Any]:
-    """Write a real sidecar for `path`, optionally lying about one gguf field."""
+    """Write a real sidecar for `path`, optionally lying about one gguf or f16 field."""
     merged = tmp_path / "merged-run"
     merged.mkdir(exist_ok=True)
     (merged / "config.json").write_text("{}", encoding="utf-8")
@@ -412,6 +433,8 @@ def write_record(
         record["gguf"]["bytes"] = recorded_bytes
     if recorded_sha is not None:
         record["gguf"]["sha256"] = recorded_sha
+    if f16_bytes is not None:
+        record["f16"]["bytes"] = f16_bytes
     provenance.write(path, record)
     return record
 
@@ -480,13 +503,13 @@ def test_export_refuses_an_unknown_sidecar_schema_before_docker(
     assert "schema 9 unsupported" in result["error"]
 
 
-def test_export_proceeds_when_the_sidecar_is_absent(
+def test_allow_unverified_ships_a_sidecar_less_gguf(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    path = gguf_file(tmp_path)
+    path = gguf_file(tmp_path, sidecar=False)
     monkeypatch.setattr(export.subprocess, "run", FakeRun())
 
-    result = export.run(path, "tiny")
+    result = export.run(path, "tiny", allow_unverified=True)
 
     assert result["ok"] is True
     assert result["provenance"]["status"] == "absent"
@@ -497,7 +520,6 @@ def test_export_proceeds_when_the_sidecar_matches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = gguf_file(tmp_path)
-    write_record(tmp_path, path)
     monkeypatch.setattr(export.subprocess, "run", FakeRun())
 
     result = export.run(path, "tiny")
@@ -505,3 +527,108 @@ def test_export_proceeds_when_the_sidecar_matches(
     assert result["ok"] is True
     assert result["provenance"]["status"] == "ok"
     assert result["provenance"]["commit"] == "deadbeef"
+
+
+# --- the config-less evidence gate ----------------------------------------
+
+
+def test_a_sidecar_less_gguf_over_the_floor_is_refused_without_a_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The incident: 516 MB of the wrong model cleared the 500 MB floor and shipped."""
+    path = sparse_gguf(tmp_path)
+    assert path.stat().st_size > 500_000_000
+    monkeypatch.setattr(export.subprocess, "run", Forbidden())
+
+    with pytest.raises(MsftError) as excinfo:
+        export.run(path, "machinum:4b")
+
+    message = str(excinfo.value)
+    assert path.name in message
+    assert provenance.sidecar_path(path).name in message
+    assert "--config configs/<run>.yaml" in message
+    assert "--allow-unverified" in message
+
+
+def test_a_sidecar_less_gguf_over_the_floor_ships_when_allowed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = sparse_gguf(tmp_path)
+    fake = FakeRun()
+    monkeypatch.setattr(export.subprocess, "run", fake)
+
+    result = export.run(path, "machinum:4b", allow_unverified=True)
+
+    assert result["ok"] is True
+    assert result["provenance"]["status"] == "absent"
+    assert fake.calls
+
+
+def test_a_sidecar_vouching_for_a_bigger_model_refuses_the_export(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a config the sidecar's own f16 size is the floor: 20 B is no Q4 of 4.8 KiB."""
+    path = gguf_file(tmp_path, sidecar=False)
+    write_record(tmp_path, path, f16_bytes=4864)
+    monkeypatch.setattr(export.subprocess, "run", Forbidden())
+
+    with pytest.raises(MsftError) as excinfo:
+        export.run(path, "machinum:4b")
+
+    message = str(excinfo.value)
+    assert "under the" in message
+    assert "1.2 KiB" in message
+    assert "Q4_K_S" in message
+
+
+def test_a_matching_sidecar_sets_the_floor_instead_of_refusing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same file passes once the sidecar says it came from an f16 of its own size."""
+    path = gguf_file(tmp_path, sidecar=False)
+    record = write_record(tmp_path, path, f16_bytes=64)
+    assert record["gguf"]["bytes"] == path.stat().st_size
+    fake = FakeRun()
+    monkeypatch.setattr(export.subprocess, "run", fake)
+
+    result = export.run(path, "machinum:4b")
+
+    assert result["ok"] is True
+    assert result["provenance"]["min_bytes"] == 16
+
+
+def test_a_config_still_vouches_for_a_sidecar_less_gguf(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--config brings verify's own checks, so a missing sidecar stays a warning there."""
+    import msft.verify as verify_mod
+    from msft.config import ModelCfg, RunConfig
+
+    path = gguf_file(tmp_path, sidecar=False)
+    fake = FakeRun()
+    monkeypatch.setattr(export.subprocess, "run", fake)
+    monkeypatch.setattr(
+        verify_mod, "run", lambda cfg: {"ok": True, "failures": [], "checks": []}
+    )
+
+    result = export.run(path, "tiny", config=RunConfig(model=ModelCfg(id="org/tiny")))
+
+    assert result["ok"] is True
+    assert result["provenance"]["status"] == "absent"
+
+
+def test_cli_export_needs_the_flag_for_a_raw_gguf(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = gguf_file(tmp_path, sidecar=False)
+    monkeypatch.setattr(export.subprocess, "run", FakeRun())
+
+    refused = main(["export", "--gguf", str(path), "--name", "tiny"])
+    assert refused == 2
+    assert "--allow-unverified" in capsys.readouterr().err
+
+    shipped = main(
+        ["export", "--gguf", str(path), "--name", "tiny", "--allow-unverified"]
+    )
+    assert shipped == 0
+    assert "export ok" in capsys.readouterr().out

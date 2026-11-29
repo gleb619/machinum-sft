@@ -432,6 +432,7 @@ def _cmd_export(cfg: RunConfig | None, args: argparse.Namespace) -> int:
             push=bool(args.push),
             container=args.container,
             config=gate,
+            allow_unverified=bool(args.allow_unverified),
         )
     )
     _emit(args.as_json, result, _func(export, "format_report")(result))
@@ -1388,6 +1389,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_export.add_argument(
         "--push", action="store_true", help="push <namespace>/<name> after create"
+    )
+    p_export.add_argument(
+        "--allow-unverified",
+        action="store_true",
+        help="export a GGUF that has no provenance sidecar and no --config (default: refuse)",
     )
     p_export.add_argument(
         "--container",
