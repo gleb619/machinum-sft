@@ -146,6 +146,10 @@ def signal(
     """Drop a job request into the inbox; returns its id.
 
     Written to a temporary file and renamed, so the worker never reads a half-written job.
+
+    A job id names at most one run until the queue is reset: reusing an id that sits in
+    `inbox/`, `running/` or `done/` is refused. A deliberate retry needs `msft worker reset`
+    (clears the queue, keeps `logs/`) or a fresh id.
     """
     if kind not in JOB_KINDS:
         raise MsftError(f"unknown job kind '{kind}'; pick one of {', '.join(JOB_KINDS)}")
@@ -163,6 +167,15 @@ def signal(
         timeout_s=timeout_s,
     )
     target = root / "inbox" / f"{ident}.json"
+    # Check every queue stage: running is written before inbox is unlinked and done before
+    # running is unlinked, so a live job cannot slip between the checks. os.link below stays
+    # the atomic guard for two concurrent writers of the same id.
+    for stage in ("inbox", "running", "done"):
+        existing = root / stage / f"{ident}.json"
+        if existing.exists():
+            raise MsftError(
+                f"job '{ident}' already exists in {root / stage}; pass a different --id"
+            )
     tmp = target.with_name(target.name + f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps(job.to_dict(), indent=2), encoding="utf-8")
     try:

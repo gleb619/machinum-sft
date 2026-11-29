@@ -191,6 +191,17 @@ def test_signal_never_overwrites_an_existing_job(tmp_path: Path) -> None:
     assert data["config"] == "first.yaml"
 
 
+def test_signal_never_overwrites_a_running_or_done_job(tmp_path: Path) -> None:
+    worker.signal(tmp_path, "train", job_id="same", config="first.yaml")
+    job_file = tmp_path / "inbox" / "same.json"
+    for stage in ("running", "done"):
+        (tmp_path / stage).mkdir(exist_ok=True)
+        job_file = job_file.replace(tmp_path / stage / "same.json")
+        with pytest.raises(MsftError, match="already exists"):
+            worker.signal(tmp_path, "merge", job_id="same", config="second.yaml")
+        assert not list((tmp_path / "inbox").glob("*.json"))
+
+
 def test_automatic_ids_are_unique(tmp_path: Path) -> None:
     first = worker.signal(tmp_path, "train")
     second = worker.signal(tmp_path, "train")
