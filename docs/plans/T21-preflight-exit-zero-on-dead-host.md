@@ -16,7 +16,7 @@ and a missing repo all print four warns and exit 0 — a CI or scripted gate pas
 ## Time
 
 Planned: 30m
-Estimated: -
+Estimated: 7m30s
 
 ## Steps
 
