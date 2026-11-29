@@ -8,12 +8,16 @@ a git binary, so its tests skip rather than pretend.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import os
 import shutil
 import subprocess
+import time
+from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -182,6 +186,24 @@ class Box:
 def queue(cfg: experiments.ExperimentsCfg, *recipes: str) -> list[dict[str, Any]]:
     """Add recipes by hand, cheapest-first order irrelevant — the scheduler sorts."""
     return [experiments.add_job(recipe, cfg=cfg) for recipe in recipes]
+
+
+@contextlib.contextmanager
+def local_clock(monkeypatch: pytest.MonkeyPatch, hour: int, minute: int):
+    """Freeze `experiments._now` at a local wall time while the process runs in UTC+3."""
+    moment = datetime(2026, 11, 12, hour, minute)
+    monkeypatch.setattr(experiments, "datetime", SimpleNamespace(now=lambda: moment))
+    previous = os.environ.get("TZ")
+    os.environ["TZ"] = "<+03>-3"
+    time.tzset()
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = previous
+        time.tzset()
 
 
 @pytest.fixture
@@ -752,6 +774,40 @@ def test_report_counts_the_backlog_and_todays_verdicts(
     assert payload["last"]["est_minutes"] == pytest.approx(0.1)
     line = experiments.format_report(payload)
     assert "1 queued" in line and "1 done" in line and "last cheap" in line
+
+
+def test_a_job_at_0100_local_is_counted_in_that_days_report(
+    cfg: experiments.ExperimentsCfg, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 01:00 UTC+3 tick is still today locally; UTC used to stamp it as yesterday."""
+    with local_clock(monkeypatch, 1, 0):
+        job = experiments.add_job("cheap", cfg=cfg)
+        with experiments._writer(cfg.db_path) as conn:
+            experiments._finish(conn, job["id"], "done", 0, metrics={"actual_minutes": 2.5})
+
+    assert job["created_at"].startswith("2026-11-12T01:00:00+03:00")
+    payload = experiments.report(cfg, day="2026-11-12")
+    assert payload["done"] == 1
+    assert payload["est_minutes"] == pytest.approx(0.1)
+    assert payload["actual_minutes"] == pytest.approx(2.5)
+
+
+def test_a_job_at_2330_local_does_not_leak_into_the_next_day(
+    cfg: experiments.ExperimentsCfg, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The local date prefix must stay on its own side of midnight."""
+    with local_clock(monkeypatch, 23, 30):
+        job = experiments.add_job("cheap", cfg=cfg)
+        with experiments._writer(cfg.db_path) as conn:
+            experiments._finish(conn, job["id"], "done", 0, metrics={"actual_minutes": 1.0})
+
+    assert job["created_at"].startswith("2026-11-12T23:30:00+03:00")
+    own_day = experiments.report(cfg, day="2026-11-12")
+    next_day = experiments.report(cfg, day="2026-11-13")
+    assert own_day["done"] == 1
+    assert own_day["actual_minutes"] == pytest.approx(1.0)
+    assert next_day["done"] == 0
+    assert next_day["actual_minutes"] == 0
 
 
 def test_ids_are_readable_and_unique(cfg: experiments.ExperimentsCfg) -> None:

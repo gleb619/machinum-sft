@@ -36,7 +36,7 @@ import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date as date_cls
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -134,8 +134,14 @@ def today() -> str:
 
 
 def _now() -> str:
-    """UTC timestamp, seconds precision — the shape `material.db` writes, so days compare."""
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    """Local timestamp with its UTC offset, seconds precision.
+
+    The date prefix is the operator's local day — the same day `today()` returns and the
+    queue/report filter on — so a row created at 01:00 UTC+3 belongs to that local day. The
+    offset keeps the instant unambiguous. Old rows stored in UTC keep their own date prefix;
+    only a row written near midnight shifts by one day.
+    """
+    return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 def _log(message: str) -> None:
@@ -450,7 +456,7 @@ def _queued(conn: sqlite3.Connection | None, limit: int | None) -> list[dict[str
 
 
 def _count(conn: sqlite3.Connection | None, status: str, day: str | None = None) -> int:
-    """Rows in one status, optionally only those created on `day`."""
+    """Rows in one status, optionally only those created on local `day` (see `_now`)."""
     if conn is None:
         return 0
     if day is None:
@@ -1045,7 +1051,8 @@ def _summary(cfg: ExperimentsCfg, day: str) -> dict[str, Any]:
     """Counts for the report line: the backlog as queued/running, today's work as done/failed.
 
     The split is deliberate. A row queued three days ago is still queue depth, not yesterday's
-    news, while `done`/`failed` answer "what did today's cron actually do".
+    news, while `done`/`failed` answer "what did today's cron actually do". "Today" is the
+    local `created_at` day, the same day `_now` stamps.
     """
     summary: dict[str, Any] = {
         "date": day,
