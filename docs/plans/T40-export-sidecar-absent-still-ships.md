@@ -16,7 +16,7 @@ evidence at all, so the export must refuse rather than warn.
 ## Time
 
 Planned: 30m
-Estimated: -
+Estimated: 7m58s
 
 ## Steps
 
