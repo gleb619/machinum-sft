@@ -45,6 +45,17 @@ coder-lane.sh warm                      # honours the file (the CLI arg override
 llama.cpp is the sane default: 5 s versus two minutes at boot, and it is the faster engine on
 prose. Pick `vllm` if you would rather have 40 % more code tokens and will wait for it.
 
+**Current setting on this box: `vllm`.** The operator chose the codegen throughput over the boot
+time, so `~/BIN/startup_script.sh` no longer warms ollama (`START_OLLAMA=0`) — both coder engines
+want both cards, so one owner at boot is the only coherent arrangement. The cost is recorded, not
+hidden: on pi's own tasks llama.cpp measured **20.0-20.3 s** for the bugfix run and **6.8-7.6 s**
+for the unittest file, against **23.3 s** and **9-12 s** for vLLM, because a 30-turn agent loop
+pays prefill on every turn and vLLM's prefill is the slower of the two. Switching back is one line
+in `~/.config/coder-lane.conf` plus `coder-lane.sh switch llamacpp` (about 6 s).
+
+Consequence worth knowing: with vLLM resident (~28 GB of 32 GB), the ollama fallback lane on
+`:7869` cannot load a model. `START_OLLAMA=0` is consistent with that, not an accident.
+
 Other keys the script reads (all optional): `CODER_LANE_PORT`, `CODER_LANE_LANE_SH`,
 `CODER_LANE_VLLM_COMPOSE`, `CODER_LANE_LLAMA_COMPOSE`, `CODER_LANE_DOCKER_WAIT` (120 s),
 `CODER_LANE_VRAM_WAIT` (45 s), `CODER_LANE_VRAM_IDLE_MB` (3000).
