@@ -480,6 +480,111 @@ def test_the_collator_output_reports_completion_only(
     assert report["last_real_labeled"] is True
 
 
+# --- agentic rows: the record's tools reach the prompt -------------------
+
+
+TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "bash",
+            "description": "Run a shell command.",
+            "parameters": {"type": "object", "properties": {"command": {"type": "string"}}},
+        },
+    }
+]
+
+MESSAGES_TOOL = [
+    {"role": "system", "content": "be terse"},
+    {"role": "user", "content": "list files"},
+    {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+            {"type": "function", "function": {"name": "bash", "arguments": {"command": "ls"}}}
+        ],
+    },
+]
+
+
+class ToolTokenizer(WordTokenizer):
+    """Fake Qwen-style template that renders a tools block and tool calls."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.tools_seen: list[object] = []
+
+    def apply_chat_template(
+        self,
+        messages: list[dict],
+        tokenize: bool = False,
+        add_generation_prompt: bool = False,
+        tools: list[dict] | None = None,
+    ) -> str:
+        self.tools_seen.append(tools)
+        body = []
+        for message in messages:
+            calls = " ".join(
+                f"<tool_call> {call['function']['name']}"
+                for call in message.get("tool_calls") or []
+            )
+            body.append(
+                f"<|{message['role']}|> {message.get('content') or ''} {calls} <|end|>"
+            )
+        rendered = " ".join(body)
+        if tools:
+            names = " ".join(tool["function"]["name"] for tool in tools)
+            rendered = f"<tools> {names} </tools> {rendered}"
+        return f"{rendered} <|assistant|>" if add_generation_prompt else rendered
+
+
+def test_render_puts_the_tools_block_in_the_row(cfg: RunConfig) -> None:
+    helpers = _extract_script_helpers(cfg)
+    tokenizer = ToolTokenizer()
+    row = helpers["render_row"](tokenizer, MESSAGES_TOOL, TOOLS)
+    assert row.startswith("<tools> bash </tools>")
+    assert "<tool_call> bash" in row
+
+
+def test_the_prompt_and_the_row_receive_the_same_tools(cfg: RunConfig) -> None:
+    helpers = _extract_script_helpers(cfg)
+    tokenizer = ToolTokenizer()
+    helpers["build_example"](tokenizer, MESSAGES_TOOL, completion_only_loss=True, tools=TOOLS)
+    assert tokenizer.tools_seen == [TOOLS, TOOLS]
+
+
+def test_completion_only_round_trips_to_the_full_row_with_tools(cfg: RunConfig) -> None:
+    """prompt + completion must tokenise to exactly the full row, or the mask is misplaced."""
+    helpers = _extract_script_helpers(cfg)
+    tokenizer = ToolTokenizer()
+    example = helpers["build_example"](
+        tokenizer, MESSAGES_TOOL, completion_only_loss=True, tools=TOOLS
+    )
+
+    full_ids = tokenizer(
+        helpers["render_row"](tokenizer, MESSAGES_TOOL, TOOLS), add_special_tokens=False
+    )["input_ids"]
+    prompt_len = len(helpers["render_prompt"](tokenizer, MESSAGES_TOOL[:-1], TOOLS).split())
+
+    assert example["input_ids"] == full_ids
+    assert example["labels"] == [-100] * prompt_len + full_ids[prompt_len:]
+    assert 0 < prompt_len < len(full_ids)
+
+
+def test_the_script_hands_each_rows_tools_to_the_renderer(cfg: RunConfig) -> None:
+    script = train.build_script(cfg)
+    assert 'tools=example.get("tools")' in script
+    assert 'first_row.get("tools")' in script
+    assert "def render_row(tokenizer, messages, tools=None)" in script
+
+
+def test_the_script_reports_rows_longer_than_max_seq_length(cfg: RunConfig) -> None:
+    """Truncation eats the target, so the token lengths must be visible before training."""
+    script = train.build_script(cfg)
+    assert "over max_seq_length=4096" in script
+    assert "data.max_tokens" in script
+
+
 def test_inspect_mask_sets_the_env_and_skips_the_adapter_assertion(
     cfg: RunConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:

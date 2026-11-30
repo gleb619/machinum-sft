@@ -2,8 +2,11 @@
 
 The pipeline emits JSONL where a line is either ``{system, user, reply}`` or a
 ``messages`` array of ``{role, content}`` objects, plus ``.json`` files holding a list of
-such records.  Everything here is deterministic: records are ordered by a SHA-256 digest of
-their normalised messages and split by the digest of their passage key, never by ``random``.
+such records.  Agentic exports from pi add content-block arrays (text plus ``toolCall``),
+``toolResult`` turns and a record-level ``tools`` array; those are normalised to the
+OpenAI-ish shape a chat template expects.  Everything here is deterministic: records are
+ordered by a SHA-256 digest of their normalised messages and split by the digest of their
+passage key, never by ``random``.
 """
 
 from __future__ import annotations
@@ -19,7 +22,7 @@ from typing import Any
 
 from msft.config import MsftError, RunConfig
 
-ROLES = ("system", "user", "assistant")
+ROLES = ("system", "user", "assistant", "tool")
 SUFFIXES = frozenset({".jsonl", ".json"})
 APPROX_TOKENS_METHOD = "ceil(chars/3.2)"
 
@@ -125,8 +128,61 @@ def _is_fence_only(content: str) -> bool:
     return len(lines) == 1 and bool(_TAG.match(lines[0]))
 
 
+_TOOL_ROLES = frozenset({"tool", "toolresult", "tool_result"})
+_PI_TOOL_CALL = "toolCall"
+
+
+def _tool_call(block: dict) -> dict | None:
+    """One pi ``toolCall`` block as an OpenAI-style call, or None when it carries no name.
+
+    ``arguments`` stays a mapping: the Qwen chat template iterates
+    ``tool_call.arguments|items``, which fails on the JSON string the OpenAI wire format
+    uses, so a string is parsed here rather than passed through.
+    """
+    name = block.get("name")
+    if not isinstance(name, str) or not name.strip():
+        return None
+    arguments = block.get("arguments")
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments) if arguments.strip() else {}
+        except json.JSONDecodeError:
+            arguments = {"raw": arguments}
+    if arguments is None:
+        arguments = {}
+    elif not isinstance(arguments, dict):
+        arguments = {"value": arguments}
+    function: dict[str, Any] = {"name": name.strip(), "arguments": arguments}
+    call: dict[str, Any] = {"type": "function", "function": function}
+    call_id = block.get("id")
+    if isinstance(call_id, str) and call_id.strip():
+        call["id"] = call_id.strip()
+    return call
+
+
+def _blocks(content: Any) -> tuple[str, list[dict]]:
+    """Flatten a pi content-block array into ``(text, tool_calls)``; strings pass through."""
+    if isinstance(content, str):
+        return content, []
+    if not isinstance(content, list):
+        return "", []
+    texts: list[str] = []
+    calls: list[dict] = []
+    for block in content:
+        if not isinstance(block, dict):
+            continue
+        kind = block.get("type")
+        if kind == "text" and isinstance(block.get("text"), str):
+            texts.append(block["text"])
+        elif kind == _PI_TOOL_CALL:
+            call = _tool_call(block)
+            if call is not None:
+                calls.append(call)
+    return "\n".join(texts), calls
+
+
 def _from_messages(raw_messages: Any) -> list[dict] | None:
-    """Turn a messages array into clean turns, dropping empties and unknown roles."""
+    """Turn a messages array into clean turns, flattening content blocks and tool turns."""
     if not isinstance(raw_messages, list):
         return None
     messages: list[dict] = []
@@ -134,16 +190,34 @@ def _from_messages(raw_messages: Any) -> list[dict] | None:
         if not isinstance(item, dict):
             continue
         role = item.get("role")
-        content = item.get("content")
         if not isinstance(role, str):
             continue
         role = role.strip().lower()
+        if role in _TOOL_ROLES:
+            role = "tool"
         if role not in ROLES:
             continue
-        text = _text(content)
-        if text is None:
-            continue
-        messages.append({"role": role, "content": text})
+        text, calls = _blocks(item.get("content"))
+        if role == "assistant":
+            # A turn that only calls a tool has no text, but it is the target to learn.
+            if not text.strip() and not calls:
+                continue
+            message: dict[str, Any] = {"role": role, "content": text}
+            if calls:
+                message["tool_calls"] = calls
+        elif role == "tool":
+            message = {"role": role, "content": text}
+            call_id = item.get("toolCallId") or item.get("tool_call_id")
+            if isinstance(call_id, str) and call_id.strip():
+                message["tool_call_id"] = call_id.strip()
+            name = item.get("toolName") or item.get("name")
+            if isinstance(name, str) and name.strip():
+                message["name"] = name.strip()
+        else:
+            if _text(text) is None:
+                continue
+            message = {"role": role, "content": text}
+        messages.append(message)
     return messages
 
 
@@ -164,13 +238,49 @@ def _from_fields(raw: dict) -> list[dict] | None:
     return messages
 
 
+def _from_tools(raw: Any) -> list[dict]:
+    """Normalise a record-level tools array to the wire shape a chat template renders.
+
+    pi stores its internal definitions (``name``/``description``/``parameters`` plus a
+    ``constrainedSampling`` hint) but sends ``{"type": "function", "function": {...}}`` to
+    the server, which is what the model saw in its prompt. Anything beyond the
+    name/description/parameters trio is dropped so training matches inference.
+    """
+    if not isinstance(raw, list):
+        return []
+    tools: list[dict] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        function = item.get("function")
+        function = function if isinstance(function, dict) else item
+        name = function.get("name")
+        if not isinstance(name, str) or not name.strip():
+            continue
+        spec: dict[str, Any] = {"name": name.strip()}
+        description = function.get("description")
+        if isinstance(description, str) and description.strip():
+            spec["description"] = description
+        parameters = function.get("parameters")
+        if isinstance(parameters, dict):
+            spec["parameters"] = parameters
+        tools.append({"type": "function", "function": spec})
+    return tools
+
+
 def _reject(messages: list[dict]) -> str | None:
-    """Name the reason a cleaned message list cannot be trained on, or None."""
+    """Name the reason a cleaned message list cannot be trained on, or None.
+
+    The trainer masks everything before the last turn, so that turn has to be an assistant
+    reply; a conversation that ends on a tool result has no target to learn.
+    """
     if not any(m["role"] == "user" for m in messages):
         return "no_user"
     assistants = [m["content"] for m in messages if m["role"] == "assistant"]
     if not assistants:
         return "no_assistant"
+    if messages[-1]["role"] != "assistant":
+        return "no_target"
     if any(_is_fence_only(text) for text in assistants):
         return "code_fence"
     return None
@@ -188,11 +298,15 @@ def _normalize(raw: Any) -> tuple[dict | None, str | None]:
         return None, reason
     source = raw.get("source")
     source = source.strip() if isinstance(source, str) else ""
-    return {"messages": messages, "source": source}, None
+    record: dict[str, Any] = {"messages": messages, "source": source}
+    tools = _from_tools(raw.get("tools"))
+    if tools:
+        record["tools"] = tools
+    return record, None
 
 
 def normalize_record(raw: dict) -> dict | None:
-    """Return ``{"messages": [...], "source": str}`` or None when the record is unusable."""
+    """Return ``{"messages": [...], "source": str[, "tools": [...]]}`` or None if unusable."""
     record, _ = _normalize(raw)
     return record
 
@@ -303,9 +417,19 @@ def _bump(counter: dict[str, int], reason: str) -> None:
     counter[reason] = counter.get(reason, 0) + 1
 
 
-def _assistant_text(messages: list[dict]) -> str:
-    """Return the last assistant content of an already validated message list."""
-    return next(m["content"] for m in reversed(messages) if m["role"] == "assistant")
+def _target(messages: list[dict]) -> dict:
+    """The turn the trainer learns: the last assistant message of a validated record."""
+    return next(m for m in reversed(messages) if m["role"] == "assistant")
+
+
+def _payload_chars(message: dict) -> int:
+    """Characters a message carries, counting a tool call's name and its arguments."""
+    chars = len(message.get("content") or "")
+    for call in message.get("tool_calls") or []:
+        function = call.get("function") or {}
+        chars += len(str(function.get("name") or ""))
+        chars += len(json.dumps(function.get("arguments") or {}, ensure_ascii=False))
+    return chars
 
 
 def _write_jsonl(path: Path, records: list[dict]) -> None:
@@ -319,8 +443,9 @@ def _write_jsonl(path: Path, records: list[dict]) -> None:
 def build_dataset(cfg: RunConfig, *, execute: bool = False) -> DataStats:
     """Filter, dedupe and split ``cfg.data.input``; write train/val/stats only when executing.
 
-    ``stats.chars`` counts assistant characters kept; ``stats.approx_tokens`` is
-    ``ceil(chars/3.2)`` because no tokenizer is available offline.
+    ``stats.chars`` counts the characters of each kept target — the reply text plus any tool
+    call's name and arguments; ``stats.approx_tokens`` is ``ceil(chars/3.2)`` because no
+    tokenizer is available offline.
     """
     data = cfg.data
     root = Path(data.input)
@@ -339,15 +464,19 @@ def build_dataset(cfg: RunConfig, *, execute: bool = False) -> DataStats:
             _bump(dropped, reason or "invalid")
             continue
         messages = record["messages"]
-        answer = _assistant_text(messages)
-        if len(answer) < data.min_chars:
+        target = _target(messages)
+        answer = target.get("content") or ""
+        # A tool call is a complete target even when its text is empty, so the lower bound
+        # only guards degenerate text replies; the upper bound and the token estimate still
+        # count the arguments a call carries.
+        if not target.get("tool_calls") and len(answer) < data.min_chars:
             _bump(dropped, "too_short")
             continue
         if len(answer) > data.max_chars:
             _bump(dropped, "too_long")
             continue
         if data.max_tokens is not None:
-            total = sum(len(m["content"]) for m in messages)
+            total = sum(_payload_chars(m) for m in messages)
             if _approx_tokens(total) > data.max_tokens:
                 _bump(dropped, "too_many_tokens")
                 continue
@@ -356,7 +485,7 @@ def build_dataset(cfg: RunConfig, *, execute: bool = False) -> DataStats:
             _bump(dropped, "duplicate")
             continue
         seen.add(digest)
-        kept.append((digest, record, len(answer)))
+        kept.append((digest, record, _payload_chars(target)))
 
     if records_in == 0:
         raise MsftError(f"no records found in {root}")

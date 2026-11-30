@@ -294,23 +294,32 @@ def text_tokenizer(tokenizer):
     return getattr(tokenizer, "tokenizer", tokenizer)
 
 
-def render_row(tokenizer, messages) -> str:
+def apply_template(tokenizer, messages, *, add_generation_prompt, tools=None) -> str:
+    """Render one conversation, with the record's tool schema when it carries one.
+
+    The same `tools` must reach the full row and its prompt: a tool block on only one side
+    moves the completion boundary and the loss mask lands on the wrong tokens.
+    """
+    kwargs = {"tools": tools} if tools else {}
+    out = tokenizer.apply_chat_template(
+        messages, tokenize=False, add_generation_prompt=add_generation_prompt, **kwargs
+    )
+    if isinstance(out, str):
+        return out
+    return out["text"][0] if isinstance(out.get("text"), list) else out["text"]
+
+
+def render_row(tokenizer, messages, tools=None) -> str:
     """Render one conversation to text, unwrapping a Processor if the model ships one."""
-    out = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=False)
-    if isinstance(out, str):
-        return out
-    return out["text"][0] if isinstance(out.get("text"), list) else out["text"]
+    return apply_template(tokenizer, messages, add_generation_prompt=False, tools=tools)
 
 
-def render_prompt(tokenizer, messages) -> str:
+def render_prompt(tokenizer, messages, tools=None) -> str:
     """Render a conversation through the assistant's generation header (the masked region)."""
-    out = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-    if isinstance(out, str):
-        return out
-    return out["text"][0] if isinstance(out.get("text"), list) else out["text"]
+    return apply_template(tokenizer, messages, add_generation_prompt=True, tools=tools)
 
 
-def completion_split(tokenizer, messages):
+def completion_split(tokenizer, messages, tools=None):
     """Token ids of the full row and the length of its prompt, through the assistant header.
 
     The assistant header must be masked too, otherwise the model is trained to emit
@@ -318,8 +327,8 @@ def completion_split(tokenizer, messages):
     prefix of the rendered row; a template that reorders or rewrites the prompt cannot be
     masked by token count, so refuse rather than guess.
     """
-    full = render_row(tokenizer, messages)
-    prompt = render_prompt(tokenizer, messages[:-1])
+    full = render_row(tokenizer, messages, tools)
+    prompt = render_prompt(tokenizer, messages[:-1], tools)
     if not full.startswith(prompt):
         fail(
             "cannot build a completion-only example: the chat template's prompt is not a "
@@ -339,14 +348,14 @@ def completion_split(tokenizer, messages):
     return input_ids, prompt_len
 
 
-def expected_prompt_len(tokenizer, messages) -> int:
+def expected_prompt_len(tokenizer, messages, tools=None) -> int:
     """Token count of the prompt the collator masks, including the assistant header."""
-    return completion_split(tokenizer, messages)[1]
+    return completion_split(tokenizer, messages, tools)[1]
 
 
-def build_example(tokenizer, messages, *, completion_only_loss: bool) -> dict:
+def build_example(tokenizer, messages, *, completion_only_loss: bool, tools=None) -> dict:
     """Tokenise one chat row; mask the prompt when completion-only loss is requested."""
-    input_ids, prompt_len = completion_split(tokenizer, messages)
+    input_ids, prompt_len = completion_split(tokenizer, messages, tools)
     if not input_ids:
         fail("the chat template rendered an empty row")
         raise SystemExit(1)
@@ -443,12 +452,18 @@ def main() -> int:
     if getattr(tokenizer, "chat_template", None) is None:
         return fail(f"tokenizer for {MODEL_ID} has no chat template; pick a chat model")
 
-    EXPECTED_PROMPT_LEN = expected_prompt_len(tokenizer, raw["train"][0]["messages"])
+    first_row = raw["train"][0]
+    EXPECTED_PROMPT_LEN = expected_prompt_len(
+        tokenizer, first_row["messages"], first_row.get("tools")
+    )
 
     def render(example: dict) -> dict:
         """Tokenise one conversation, masking the prompt for completion-only loss."""
         return build_example(
-            tokenizer, example["messages"], completion_only_loss=COMPLETION_ONLY
+            tokenizer,
+            example["messages"],
+            completion_only_loss=COMPLETION_ONLY,
+            tools=example.get("tools"),
         )
 
     train_ds = raw["train"].map(
@@ -457,6 +472,27 @@ def main() -> int:
     val_ds = raw["validation"].map(
         render, remove_columns=raw["validation"].column_names or [], desc="chat template"
     )
+
+    # A row longer than max_seq_length loses its target to truncation, and completion-only
+    # loss then has nothing to learn from. Agentic traces are long; say so before the GPU
+    # spends an hour on a mask that reaches no answer.
+    for split, dataset in (("train", train_ds), ("validation", val_ds)):
+        lengths = [len(row["input_ids"]) for row in dataset]
+        longest = max(lengths) if lengths else 0
+        over = sum(1 for length in lengths if length > $MAX_SEQ)
+        print(
+            f"[msft] {split}: {len(lengths)} rows, longest {longest} tokens, "
+            f"{over} over max_seq_length=$MAX_SEQ",
+            flush=True,
+        )
+        if over:
+            print(
+                f"!! msft: {over} {split} row(s) are longer than max_seq_length=$MAX_SEQ; "
+                "once truncated, completion-only loss cannot reach their target. Raise "
+                "train.max_seq_length or filter those rows with data.max_tokens.",
+                file=sys.stderr,
+                flush=True,
+            )
 
     model = FastLanguageModel.get_peft_model(
         model,

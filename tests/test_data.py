@@ -130,12 +130,13 @@ def test_normalize_without_system_and_without_source() -> None:
     }
 
 
-def test_normalize_messages_drops_empty_and_unknown_turns() -> None:
+def test_normalize_drops_empty_and_unknown_turns_but_keeps_tool_results() -> None:
     raw = {
         "messages": [
             {"role": "system", "content": "s"},
             {"role": "user", "content": "u"},
             {"role": "assistant", "content": "   "},
+            {"role": "developer", "content": "ignored"},
             {"role": "tool", "content": "call"},
             {"role": " ASSISTANT ", "content": "a"},
         ]
@@ -144,6 +145,7 @@ def test_normalize_messages_drops_empty_and_unknown_turns() -> None:
         "messages": [
             {"role": "system", "content": "s"},
             {"role": "user", "content": "u"},
+            {"role": "tool", "content": "call"},
             {"role": "assistant", "content": "a"},
         ],
         "source": "",
