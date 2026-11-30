@@ -27,6 +27,8 @@ services:
     volumes:
       - ${MSFT_REPO:-../..}:/workspace
       - ${HF_CACHE:-~/.cache/huggingface}:/hf
+      # out/ is hundreds of GB; MSFT_OUT points it at a big disk (see AGENTS.md → Disk space)
+      - ${MSFT_OUT:-../../out}:/workspace/out
     command: ["python", "-m", "msft", "worker", "serve", "--dir", "/workspace/.worker", "--interval", "15"]
     healthcheck:
       test: ["CMD", "python", "-c", "import json,time,pathlib; p=pathlib.Path('/workspace/.worker/heartbeat.json'); d=json.loads(p.read_text()); raise SystemExit(0 if time.time()-__import__('datetime').datetime.fromisoformat(d['updated']).timestamp()<180 else 1)"]
@@ -58,5 +60,7 @@ services:
     volumes:
       - ${MSFT_REPO:-../..}:/workspace
       - ${HF_CACHE:-~/.cache/huggingface}:/hf
+      # out/ is hundreds of GB; MSFT_OUT points it at a big disk (see AGENTS.md → Disk space)
+      - ${MSFT_OUT:-../../out}:/workspace/out
     command:
       ["python", "-m", "msft", "train", "--config", "configs/gemma-4-12b-qlora.yaml", "--execute"]

@@ -16,6 +16,8 @@ id_rsa*
 known_hosts
 # plaintext source for `msft secrets encrypt`; the encrypted values live in .env
 docs/secrets.json
+# host-private storage layout (mounts, sizes, env values)
+docs/*.local.md
 *.secrets.json
 
 # --- training artifacts (large, machine-specific) ---

@@ -71,6 +71,47 @@ working loop) before touching `src/msft/{train,merge,quantize,worker,deploy}.py`
 - **NEVER** `git stash` or `git reset` (any mode) without explicit approval - working tree is load-bearing.
 - **NEVER** add `Co-Authored-By` or AI-attribution trailers to commits/PRs.
 
+## Disk space (GPU box storage is tiered — use every tier)
+
+Bulk data (training output, model stores, caches) must never pile up on the home/system disk.
+A full home disk once stalled the whole box while other disks sat nearly empty. The concrete
+mounts, sizes and env values for *this* box are host-private: they live in the git-ignored
+`docs/disk-layout.local.md` (create it from your own `df -h` / `lsblk`; never commit it, never
+paste mounts, hostnames or capacities into tracked files or commit messages).
+
+Tiers (map them to real mounts in the local file):
+
+| Tier | Put here |
+|------|----------|
+| **home** | code, dotfiles, small caches. Keep under ~70 % full. No bulk data. |
+| **fast** (NVMe) | Docker data-root, model-serving stores (load speed matters), hot working sets. |
+| **bulk** (cheap/slow) | training output, old checkpoints, dumps, archives. |
+
+Rules:
+
+1. **`out/` goes on the bulk tier** via the `MSFT_OUT` compose variable (mounted at
+   `/workspace/out`; default is `./out`). Never symlink `out` to a host path: the symlink dangles
+   inside the container. Same pattern for `HF_CACHE`.
+2. **Check free space before every run** (`df -h` on the output and cache mounts). Training needs
+   roughly 2x the merged model (adapter + merged + gguf). Below ~100 GB free: stop and clean.
+3. **Prune per-run artifacts, keep the winner.** After a run is evaluated, delete its
+   `checkpoints/` and superseded `merged-*` dirs; keep adapter, final `.gguf`, eval files.
+4. **HF cache** grows without bound: delete models of finished experiments
+   (`huggingface-cli delete-cache`) or point `HF_CACHE` at the bulk tier.
+5. **Docker:** `docker system prune` (never `-a` during a running job) when reclaimable space is
+   large. Build cache is disposable.
+6. **Editor extensions can hoard disk** (e.g. agent checkpoint stores under the editor config
+   dir). Audit `du -sh` on the editor config dir periodically; disable or purge checkpoints.
+7. **Relocating data used by a container** — never `mv` or `--delete` a directory a running
+   container mounts. Copy live (`rsync -aH`), stop the container, run a final delta pass, switch
+   the mount in compose, verify, and only then delete the source. Root-owned files (written by
+   containers) are not readable by the host user: copy/delete them through a throwaway root
+   container (`docker run --rm -v src:/src:ro -v dst:/dst alpine cp -au /src/. /dst/`), no sudo.
+8. **Bind-mounting a single file** (e.g. a model blob) records its host path in the container.
+   After a relocation the old path is gone and the container fails to recreate. Reference such
+   paths through a compose variable with a default, never a hard-coded absolute path, and update
+   every sibling script that repeats it. Recreate the container to confirm it survives a restart.
+
 ## Definition of done for a model run
 
 ```
