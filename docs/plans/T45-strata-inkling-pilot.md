@@ -1,0 +1,73 @@
+# T45 — inkling: pilot Strata (SQ-15 + DFlash2) against the 57 tok/s EXL3 lane
+
+## Keywords
+
+Keywords: docs/model-roles.md, strata, inkling-2-mini, speculative-decoding, tok-s, pi-agent
+
+## Goal
+
+The operator forwarded `incoai/Inkling-2-Mini-DFlash2` (2026-11-30, materials page
+`loop/2026-11-30-inkling-dflash2-draft.md`) and asked whether it can speed pi up. It cannot be
+attached to the served EXL3 lane, but the same drafter ships for the **Strata** engine, whose quant
+card measures on an RTX 5060 Ti 16 GB, 1 user: **prose 82.9 / 83.8, json 159.3 / 83.8,
+code 241.5 / 83.9 tok/s** with / without the drafter — i.e. Strata's no-draft baseline is already
+above our 57 tok/s EXL3 lane. This task measures Strata on *our* box and returns a go/no-go on
+replacing (or adding) it as the inkling lane.
+
+Not started on 2026-11-30 because the box was busy: the `qwen-coder` lane holds both 4060 Ti cards
+(12.4 + 12.9 GB RSS, llama-server) and it is pi's current default provider.
+
+## Time
+
+Planned: 2h
+Estimated: -
+
+## Steps
+
+- [ ] Window check, then free the cards: `docker stop qwen-coder`; `nvidia-smi` shows both cards
+      under ~300 MiB; `df -h /home` shows >= 20 GB free (14.35 GB pack + installer). Record the
+      coder lane's container id and its `docker inspect` command line so it can be restored verbatim.
+- [ ] Install Strata pinned: `curl -fsSL https://github.com/Niko1221/Strata/releases/latest/download/install.sh | sh`
+      and `strata --version` — expect app 0.2.23 / strata-inkling 0.1.71 (2026-11-28). If the
+      installer refuses sm_89 or needs a CUDA toolkit the box lacks, stop here and record the exact
+      error: that is a no-go, not a workaround target.
+- [ ] Fetch the pack `strata-engine/Inkling-2-Mini-Strata` → `Inkling-2-Mini-SQ-15.strata`
+      (14.35 GB, 16 GiB-card pack: 96.68 % same-next-word, WikiText-2 6.177). SQ-20 (19.35 GB) is
+      the second arm only if SQ-15 fits a single card and the disk still has room — it needs 24 GiB
+      and would have to split across both cards.
+- [ ] Serve it on `127.0.0.1:5014` (never on 5012/5013) with `temperature 1.0`, a fixed
+      `max_tokens`, reasoning at its default, and Strata's own log/timings endpoint recorded.
+- [ ] Baseline arm (no DFlash2): pi's three-task suite — bug fix, write a unittest file, rename
+      across three files — plus one 200-token codegen prompt and one prose prompt, 3 reps each,
+      warm. Record decode tok/s (server timings, not wall clock), p50 and worst, and the three
+      task artifacts. Reference row to beat: **57 tok/s** (TabbyAPI/exl3 3.10 bpw, GPU0).
+- [ ] Drafter arm: drop `dflash2.safetensors` (551 600 700 B, SHA-256
+      `cf7dbb08560dfd99544af0cdbab2915406fc571f516b19aff0fe113b9458d387`) into the pack's folder,
+      restart, and re-run the same prompts. Record acceptance (`draft_n` / accepted, mean accepted
+      length) — an arm under ~60 % acceptance cannot pay for the verify pass.
+- [ ] Tool-calling probe through the OpenAI surface: one request that must return
+      `finish_reason=tool_calls` with the expected function name; no pass, no adoption.
+- [ ] Restore the box: `docker start qwen-coder`, then prove :5013 answers a real completion and
+      `nvidia-smi` shows both cards back at ~12.4 / 12.9 GB. A dead coder lane is a failed task,
+      whatever the Strata numbers.
+
+## Done when
+
+- A table in `docs/model-roles.md` + an episodic ai-memory page with, per arm: pack, ctx,
+  decode tok/s p50/worst, acceptance, and the three task artifact checks — and one explicit
+  verdict line.
+- Adoption gate, all three: **>= 71 tok/s** on pi's suite (25 % over the 57 tok/s EXL3 lane),
+  tool calls intact, and the three artifacts verified by hand on both lanes.
+- If the gate fails or the installer will not run on sm_89: the page says so with the measured
+  numbers and the exact blocker, the coder lane is running again, and this row closes as `Done`
+  (a measured no-go is a result, not a blocker).
+
+## Notes
+
+- Both lanes cannot coexist: 18.5 GB coder target + KV across two 16 GB cards leaves no room for a
+  14.35 GB pack. This is a maintenance-window task, not something to run beside pi.
+- Strata is MIT; the pack is Apache-2.0 weights repacked. The DFlash2 mix is a modified copy of
+  Inco AI / z-lab weights (Apache-2.0, NOTICE) — record it as third-party in `docs/model-roles.md`
+  beside the coder lane's drafter.
+- The 2026-11-30 journal page already carries the vendor numbers and the reason this is not a
+  TabbyAPI drop-in; do not re-derive them, link to it.
