@@ -37,8 +37,8 @@ Substitute these wherever the prompt says `<TEST>` / `<GATE>` / `<PLAN>`:
 | Name | Command | Where |
 | --- | --- | --- |
 | `LINT` | `at kanban lint` | the board |
-| `TEST` | `PYTHONPATH=src bash scripts/guard.sh --allow-dirty` | the task worktree |
-| `GATE` | `bash scripts/guard.sh` | clean `main`, after a merge |
+| `TEST` | `PYTHONPATH=src bash scripts/heavy-run.sh bash scripts/guard.sh --allow-dirty` | the task worktree |
+| `GATE` | `bash scripts/heavy-run.sh bash scripts/guard.sh` | clean `main`, after a merge |
 | `PLAN` | `at -t 1 -p "<fill the plan file>"` | detached |
 
 `TEST` and `GATE` are the same gate. Two things make it work in a worktree, and both are needed:

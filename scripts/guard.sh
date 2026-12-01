@@ -82,6 +82,11 @@ if ! REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null); then
 fi
 cd -- "$REPO_ROOT"
 
+# Prefer the venv interpreter: the pyenv `python3` shim is a bash script that forks
+# pyenv-exec/version lookups on every call.
+if [ -z "${PYTHON:-}" ] && [ -x "$REPO_ROOT/.venv/bin/python" ]; then
+    PYTHON="$REPO_ROOT/.venv/bin/python"
+fi
 PY=${PYTHON:-python3}
 if [ "$JSON" -eq 1 ] && ! command -v "$PY" >/dev/null 2>&1; then
     printf 'guard: --json needs python3 on PATH (set PYTHON=/path/to/python)\n' >&2
@@ -292,6 +297,8 @@ if WRKFLW=$(pick_tool wrkflw); then
         "PATH=$REPO_ROOT/.venv/bin:$PATH"
         "PIP_TARGET=$WORK_DIR/pip-target"
         "PIP_DISABLE_PIP_VERSION_CHECK=1"
+        "PIP_PREFER_BINARY=1"
+        "PIP_NO_INPUT=1"
     )
     rc=0
     run_step "ci-run" "$WRKFLW run --runtime emulation .github/workflows/ci.yml" || rc=$?

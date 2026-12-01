@@ -71,6 +71,23 @@ working loop) before touching `src/msft/{train,merge,quantize,worker,deploy}.py`
 - **NEVER** `git stash` or `git reset` (any mode) without explicit approval - working tree is load-bearing.
 - **NEVER** add `Co-Authored-By` or AI-attribution trailers to commits/PRs.
 
+## Concurrency & load
+
+The box is shared by several agents and `at compose --loop` runners; unthrottled test runs
+saturate it (load 20-30, fork/exec storms) and timeouts under load cause retries and more load.
+
+- Run the gate, full test suite, installs and builds through the shared wrapper:
+  `bash scripts/heavy-run.sh bash scripts/guard.sh --allow-dirty` (2 slots shared across repos via
+  `flock`, `nice -n 10`, `ionice -c3`; `HEAVY_SLOTS` / `HEAVY_LOCK_DIR` override). Loops: use it as
+  `--test-cmd`, e.g. `--test-cmd "PYTHONPATH=src bash scripts/heavy-run.sh bash scripts/guard.sh --allow-dirty"`.
+  Nested calls run directly, so wrapping an already wrapped command cannot deadlock.
+- Prefer a narrow run while iterating: `nice -n 15 .venv/bin/pytest tests/test_x.py`. pytest runs
+  single-process here (no xdist); do not add `-n` or watch/coverage plugins to `addopts`.
+- Call `.venv/bin/python` / `.venv/bin/pytest` directly, not the pyenv shims (each shim call forks
+  several shell processes). `scripts/guard.sh` already does this.
+- Worktrees: symlink `.venv` (never reinstall per worktree); when a install is unavoidable use
+  `pip install --prefer-binary` through the wrapper so the shared pip cache is hit.
+
 ## Disk space (GPU box storage is tiered — use every tier)
 
 Bulk data (training output, model stores, caches) must never pile up on the home/system disk.
