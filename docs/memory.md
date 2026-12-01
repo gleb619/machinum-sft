@@ -352,3 +352,37 @@ past it.
 fired for 2.5 h; after three idle ticks the keeper paused itself (T18). `pgrep -f 'at serve
 --daemon'` and `at loop list` are the first checks on a quiet day; cron is not available to this
 repo, so a dead daemon means a manual restart.
+
+## 2026-12-01 — the pi corpus meets a 30B MoE on 32 GB (all measured)
+
+**A 30B MoE QLoRA does train on 2x16 GB — at 16k, not at 8k.** Qwen3-Coder-30B-A3B bf16 (61 GB,
+16 shards) 4-bit-QLoRA with r=16 over the 418-record pi corpus: 4-bit weights land at **7.55 GiB
+per card**, activations fit in the rest, and a step costs **148 s at 16384** (75.76 s at 8192).
+Measured VRAM: 13.6 / 13.5 GiB per card during the step, 11.5 / 11.4 GiB during the run once
+Unsloth offloads gradients. The pre-flight estimator calling 22.9 GB "exceeds" is per-card logic;
+the card count is what decides.
+
+**8192 truncates 57 % of this corpus, and completion-only loss then trains on nothing.** At
+`max_seq_length: 8192` the trainer printed `229 train row(s) are longer than max_seq_length=8192;
+once truncated, completion-only loss cannot reach their target` — the prompt alone eats the
+window, the mask covers zero target tokens, and those micro-batches contribute no gradient while
+still costing 57 % of the wall time. At **16384 the same warning is absent: 0 of 418 rows
+truncate**. Measure the truncation count in the log before believing a step budget:
+`grep -c "longer than max_seq_length" <log>` must be 0.
+
+**`lora_dropout != 0` breaks LoRA on a MoE.** qwen3_moe experts are 3D parameters, so PEFT wraps
+them in `ParamWrapper`, which raises `lora.ParamWrapper does not work with lora_dropout != 0.`
+at adapter creation — after the 2-minute weight load, so it looks like a late failure. Keep
+`lora.dropout: 0.0` for any MoE base. The same class of failure hits `modules_to_save` on expert
+modules; leave it empty.
+
+**`du -sh` on a 61 GB model directory can read 57 G.** The waiter compared `stat -c%s` per file
+against the HF API's published size (`mismatches=0`, 61 079 770 683 B) — trust that, not the
+human-readable total, when deciding a model is complete.
+
+**`hf download` stalls on this link; `curl -C -` does not.** The HF client (huggingface_hub 2.4,
+Xet transfer) sat at `Fetching 28 files: 0%` with no socket writes for 20 minutes, twice, and my
+restarts left eight processes queueing on file locks. Plain `curl` sustained 4-7 MB/s with
+resume. `~/BIN/fetch-coder-30b.sh` (generated from the API's blob list) fetches per file with
+`-C -`, 20 retries, and an exact-size check; `~/BIN/wait-fetch.sh` then verifies every file and
+drops `.FETCH_DONE` or `.FETCH_FAILED`.
