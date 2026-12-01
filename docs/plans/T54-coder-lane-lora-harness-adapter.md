@@ -69,7 +69,7 @@ acceptance) is in `out/lane/lora-pilot.json`, this plan carries the verdict, and
 `nvidia-smi` back at ≈ 13.7 GiB per card. A failed pilot that leaves `:5013` dead fails the task
 whatever the numbers say.
 
-## Result (2026-12-01, lane down 13:52–14:12, restored and verified)
+## Result (2026-12-01, lane down ≈ 13:47–13:59 local, restored and verified)
 
 Artefact: `out/lane/lora-pilot.json` (git-ignored). Pilot container `vllm-lora-pilot` on `:5014`,
 production `vllm-coder` left stopped-but-present and restarted afterwards.
