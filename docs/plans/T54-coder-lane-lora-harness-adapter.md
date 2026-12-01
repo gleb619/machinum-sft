@@ -69,6 +69,32 @@ acceptance) is in `out/lane/lora-pilot.json`, this plan carries the verdict, and
 `nvidia-smi` back at ≈ 13.7 GiB per card. A failed pilot that leaves `:5013` dead fails the task
 whatever the numbers say.
 
+## Result (2026-12-01, lane down 13:52–14:12, restored and verified)
+
+Artefact: `out/lane/lora-pilot.json` (git-ignored). Pilot container `vllm-lora-pilot` on `:5014`,
+production `vllm-coder` left stopped-but-present and restarted afterwards.
+
+- **32k does not start with LoRA.** `ValueError: … max seq len (32768), (1.75 GiB KV cache is needed,
+  which is larger than the available KV cache memory (0.98 GiB)`, engine-estimated max 18368. Enabling
+  LoRA plus its specialised CUDA graphs ate the KV headroom at `--gpu-memory-utilization 0.92`.
+- **16k does**, with 2.21–2.24 GiB of KV = **18,432 tokens**, max concurrency 1.12× at 16k. vLLM
+  reports `MoE model detected. Using fused MoE LoRA implementation`, and the adapter (r=32, zero-init,
+  53.5 MB, 384 tensors) loads as a second model id `harness` parented to the base.
+- **Identity passes:** at temp 0 / seed 42 / 64 tokens, base and `harness` returned the identical text
+  4/4 runs each (`e4c47eb0`, 257 chars). The zero-init adapter changes nothing, as it must.
+- **Decode:** base-in-pilot median **154.8** vs `harness` **152.6** tok/s (−1.4 %, inside the box's own
+  bimodal spread 145.7–340); the production 32k lane measured **157.9** on the same prompt before and
+  after, so the pilot's 16k config costs ~2 % on its own.
+- **The speculator survives:** accept-per-draft **0.261** base vs **0.270** `harness` — no regression,
+  which is the failure this row existed to catch.
+- Restored: `:5013` healthy in 60 s, `/v1/models` back to `qwen3-coder-30b-a3b` at **32768**,
+  157.9 tok/s, VRAM 13 772 / 13 740 MiB.
+
+**Verdict:** the harness-adapter shape is servable on this box — identity, decode and DFlash all hold —
+but **only at 16k**. Adopting an adapter means halving the lane's context from 32k to 16k, or running
+the util at ~1.0 with no headroom. That is a product decision, not a flag: the 18-task eval and pi's
+per-turn budget have to be re-measured at 16k before any adapter is worth training.
+
 ## Notes
 
 - Out of scope by measurement, not by taste: training the adapter. The card's own recipe is 4×B300,
