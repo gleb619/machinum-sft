@@ -386,3 +386,25 @@ restarts left eight processes queueing on file locks. Plain `curl` sustained 4-7
 resume. `~/BIN/fetch-coder-30b.sh` (generated from the API's blob list) fetches per file with
 `-C -`, 20 retries, and an exact-size check; `~/BIN/wait-fetch.sh` then verifies every file and
 drops `.FETCH_DONE` or `.FETCH_FAILED`.
+
+**A 400-row LoRA on a 30B is a measurable win on one task and a 27 % speed loss overall.**
+Measured 2026-12-01 on the first real tune (r=16, 1 epoch, 100 steps, eval_loss 0.4621 -> 0.2115):
+
+| arm (Q4_K_M, same flags, same box) | codegen | bug-fix | prose |
+|---|---|---|---|
+| base (ollama blob) | 291.6 | 175.0 | 103.4 |
+| pi-coder-30b (this LoRA) | 213.0 | 132.3 | 90.0 |
+
+The drop is **speculative decoding**, not the weights: DFlash draft acceptance fell to 0.39-0.57 on
+prompts where the base accepts ~0.8, because the draft was fitted to the base distribution and the
+fine-tune moved the target. Any fine-tune invalidates the speculator it ships with — either drop
+`--spec-*` for the tuned arm (and accept ~110 tok/s autoregressive) or re-fit the draft.
+
+Quality on four held-out tasks: both arms fix the `KeyError` and both write the SQL; on the
+dedupe task the **base model failed** (returned the unchanged broken function) while the tuned arm
+produced a correct first-seen-order implementation. The tuned arm is also more verbose, appending
+a redundant duplicate block after a correct patch — a real cost for a patch-only workflow.
+
+Verdict: not adopted. 400 rows is too little to beat a 30B's own priors, and the speed tax makes it
+strictly worse today. The GGUF stays at `out/model-pi-coder-30b.gguf` (18 556 688 128 B, 4.86 BPW)
+for the next round; the next attempt needs a bigger corpus or a task the base demonstrably fails.
