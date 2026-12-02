@@ -29,10 +29,12 @@ working loop) before touching `src/msft/{train,merge,quantize,worker,deploy}.py`
 7. **A CPU run is a bug.** The generated train script refuses without CUDA or when the model
    lands on `cpu`. Do not "fix" that by setting `MSFT_ALLOW_CPU=1` in a job; find why the GPU
    is missing.
-8. **No secrets in the repo, ever.** Hosts, keys and tokens live in `configs/worker.local.yaml`
-   (git-ignored) or the environment. Docs must not contain hostnames, IPs or usernames with
-   credentials; `[REDACTED]` is the convention for a key that must be mentioned. Do not
-   `printenv` an API key into any output.
+8. **No secrets in the repo, ever.** Never commit secrets. Never read, print or edit `.env` or `.env.*`
+   files; ask the user for the specific value you need. Hosts, keys and tokens live in
+   `configs/worker.local.yaml` (git-ignored) or the environment. Docs must not contain hostnames,
+   IPs or usernames with credentials; `[REDACTED]` is the convention for a key that must be
+   mentioned. Do not `printenv` an API key into any output. Do not put real values in tracked
+   `*.env.example` templates.
 
 9. **Only a fully working `main` is pushed.** `main` may be pushed only when the gate it
    carries is green on that exact commit: `scripts/guard.sh` → `GUARD OK` here, and `typecheck` +
@@ -51,7 +53,10 @@ working loop) before touching `src/msft/{train,merge,quantize,worker,deploy}.py`
 - **Every number in docs must come from a real run** with the command that produced it. Do not
   write "should be fast" — write `166 s`, and say which stage ate the time.
 - **When a run fails, fix the cause and add the check that would have caught it** (a test, an
-  assertion, a guard line, a sentence in `docs/memory.md`), in the same commit.
+  assertion, a guard line, a sentence in `docs/memory.md`), in the same commit. Make the check a
+  property test or an invariant check where practical.
+- **Every fixed bug gets a regression test.** Prefer a property test or an invariant check. Use
+  an example-based test when a property is impractical.
 - **Commits:** Conventional Commits (`fix(merge): …`), no merge commits, no `git stash`, no
   `git reset`. Push to `origin main` when the guard is green.
 - **Before queueing work on the box:** `msft remote status --execute` must print a `GPU:` line,
@@ -59,17 +64,59 @@ working loop) before touching `src/msft/{train,merge,quantize,worker,deploy}.py`
 - **Plan work on the `at kanban` board: `docs/kanban.md` is the one backlog (`at kanban next` /
   `status`), not a second list in docs or an issue tracker.**
 
+## Code style and naming
+
+- A name must state the purpose of the variable, function, module or type. Do not use a name
+  that needs a comment to explain it.
+- Write code that reads like pseudocode for the business logic. Keep one action per statement.
+  Keep one responsibility per function.
+- Do not add explanatory comments to code. Put the reason in a test, a doc or a name.
+- Keep tool directives (`# noqa`, `# type: ignore`, `# pragma: no cover`) and shebangs. They are
+  not explanatory comments.
+- Docstrings are documentation, not comments. Keep them short and factual.
+- Leave existing comments in place unless your change makes them wrong. Do not strip comments in
+  a separate cleanup.
+- Apply this section to new and changed code. Do not rename working code only to satisfy style.
+
+## Empirical standards
+
+- Set ambitious targets. Try for an order-of-magnitude speedup. Try a large deletion that keeps
+  the gate green.
+- Prove a target with a measurement. Report the command and the result.
+- Prefer measurement over reasoning for performance and correctness claims.
+- Use property tests, benchmarks and counterexamples as the primary proof tools.
+- Find implicit invariants. Prove them or find counterexamples.
+- Challenge assumptions adversarially. Look for the case that breaks the claim.
+- Use the cheapest experiment that can falsify a claim. Save GPU runs for questions that need
+  them.
+- Deliver an ambitious target as small, focused changes. Verify each change independently.
+- Delete code only when the full gate stays green. Removing unused code is encouraged.
+
 ## Rules
 
 - **You are not alone.** Focus on your task and ignore other agents' errors — but never silently: register each observed error/broken test as a kanban task via the `at` kanban feature (`at kanban add --title "..." --description "..."`) for the owner, and keep working on your own slice.
 - **`at` feedback is for `at` itself only.** Log every bug/friction/idea about the `at` agent tool via `at feedback add -k bug|improvement "<text>" -T <tags>` (tags AFTER the text; variadic `-T` swallows it), one entry per issue, with evidence (command, output, error string). File immediately, never ask permission. Suspicion is enough — no reproduction or root cause needed; do not investigate or patch. Check `at feedback list` first to update an existing entry instead of duplicating. Filing is not a deliverable: it never replaces your own task.
 - **Project improvements go to kanban.** If you see a way to improve machinum-sft (code, docs, process, decisions), register a kanban task via the `at` kanban feature — not in `at feedback`. Self-improvement loop: notice → register → keep working; never silently work around or leave it unrecorded.
-- Minimal texting, save tokens.
-- **Work in English.** Code, comments, commit messages, docs, reports and conversation stay in English. Use another language only when the user explicitly instructs it.
+- Minimal texting, save tokens. Prefer short sentences and direct commands.
+- **Work in English.** Code, identifiers, commit messages, docs, reports and conversation stay in English. Use another language only when the user explicitly instructs it.
 - Web fetch / external facts: run the tunnelstack WebBridge CLI — `python3 ~/tunnelstack/src/webbridge.py sites` to list sites, then `ask|search|extract <site> "<arg>" [--json]` (path override: `AT_WEBBRIDGE`). Prefer api/rss-backed sites (github, habr, hf — no browser needed); chat sites (google-ai, deepseek, qwen) drive the owner's logged-in Chrome, use sparingly. Exit 1 = run failed, continue on your own knowledge.
 - **No git mutations** (commit/push/reset/rebase) unless asked.
 - **NEVER** `git stash` or `git reset` (any mode) without explicit approval - working tree is load-bearing.
 - **NEVER** add `Co-Authored-By` or AI-attribution trailers to commits/PRs.
+
+## Communication
+
+Apply this style to new and edited technical text: docs, specs, agent instructions, commits and
+reports.
+
+- One topic per sentence.
+- Aim for 20-25 words per sentence or fewer.
+- Use active voice. Name the actor.
+- Prefer simple, precise words with one meaning.
+- Write procedural text as direct commands.
+- Keep prose brief. Short text saves tokens and reduces ambiguity.
+
+Migrate existing text when you edit it. Do not rewrite a whole file only to change style.
 
 ## Concurrency & load
 
@@ -129,6 +176,19 @@ Rules:
    paths through a compose variable with a default, never a hard-coded absolute path, and update
    every sibling script that repeats it. Recreate the container to confirm it survives a restart.
 
+## Definition of done for a code change
+
+A code change is done when all of these hold:
+
+- The requested change works.
+- `scripts/guard.sh` prints `GUARD OK`.
+- New behaviour has a test. Every fixed bug has a regression test.
+- Relevant property tests or invariant checks pass.
+- `ruff check .` passes.
+- The configured typecheck passes. Do not claim a typecheck that the repo does not run.
+- New and changed code is self-documenting. It carries no explanatory comments.
+- Every performance or correctness claim has a command and its output.
+
 ## Definition of done for a model run
 
 ```
@@ -140,3 +200,10 @@ msft eval --predictions …             # gates green on hand-checked cases
 ```
 
 Miss any line and the run is not done — it is a job that exited 0.
+
+## Boundaries
+
+- Never commit secrets.
+- Never read, print or edit `.env` or `.env.*` files. Ask the user for the specific value you need.
+- Do not put real values in tracked `*.env.example` templates.
+- Never put credentials in commands, logs or docs. Use `[REDACTED]`.
