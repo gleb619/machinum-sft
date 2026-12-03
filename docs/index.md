@@ -32,11 +32,11 @@ already defined*. Everything below serves that.
 
 ## 2. Base model
 
-Qwen3.5-4B: 4.66 billion parameters, 262 144-token context, 128 KB per token on the tokenizer,
-2.59–2.74 GB of weights in bf16. Qwen was chosen over Gemma 4 12B because the 12B needs QLoRA to
-fit next to the KV cache on a 16 GB card, and QLoRA checkpoints are one more place for the GGUF
-conversion to break; plain LoRA on a 4B trains in under three minutes and merges in one call.
-Llama was excluded outright.
+Qwen3.5-4B: 4.66 billion parameters, 262 144-token context, 32 KiB of KV per token (8 of its 32
+layers are full attention), 2.59–2.74 GB of Q4 weights. Qwen was chosen over Gemma 4 12B because
+the 12B needs QLoRA to fit next to the KV cache on a 16 GB card, and QLoRA checkpoints are one more
+place for the GGUF conversion to break; plain LoRA on a 4B trains in under three minutes and merges
+in one call. Llama was excluded outright.
 
 Context: the pipeline's units are lines and chapters, not books, so 32 K would have been enough;
 262 K is a bonus that the 8 192-token serving window does not use.

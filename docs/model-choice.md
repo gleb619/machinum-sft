@@ -24,17 +24,26 @@ previous-sentence context recovers most of what long context buys).
 ## Measured inputs
 
 - **GGUF sizes** from the Hugging Face tree API (`unsloth/*-GGUF`).
-- **KV cache** `= 2 × layers × kv_heads × head_dim × bytes` per token.
+- **KV cache** grows only on layers that keep it: `full_attention` costs
+  `2 (K, V) × kv_heads × head_dim × bytes` per token, `sliding_attention` is capped at its window,
+  `linear_attention` (Qwen3.5's 24 GDN layers) holds a constant state, and layers under
+  `num_kv_shared_layers` reuse another layer's cache.
 - **Russian tokenizer fertility measured here**, not quoted: each `tokenizer.json` was run
   over the pipeline's Russian chapters (9 463 characters, 1 422 words).
 
-| Model | Params | Native ctx | KV/token | Q4_K_S / Q4_K_M / Q5_K_M | RU chars/token | Licence |
-| --- | --- | --- | --- | --- | --- | --- |
-| Qwen3.5 9B | 9.65 B | 262 144 | 128 KB | 5.39 / 5.68 / 6.58 GB | 3.08 | Apache-2.0 |
-| Gemma 4 12B it | 11.96 B | 262 144 | 384 KB | 6.76 / 7.12 / 8.41 GB | **3.10** | Apache-2.0 |
-| Gemma 4 E4B it | 8.0 B (MoE) | 131 072 | 84 KB | 4.84 / 4.98 / 5.48 GB | 3.10 | Apache-2.0 |
-| Qwen3.5 4B | 4.66 B | 262 144 | 128 KB | 2.59 / 2.74 / 3.14 GB | 3.08 | Apache-2.0 |
-| Qwen3-8B | 8.19 B | 40 960 | 144 KB | 4.80 / 5.03 / 5.85 GB | 2.46 | Apache-2.0 |
+| Model | Params | Native ctx | KV growth/token | KV @ native ctx | Q4_K_S / Q4_K_M / Q5_K_M | RU chars/token | Licence |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Qwen3.5 9B | 9.65 B | 262 144 | 32 KiB (8 of 32 layers) | 8.00 GiB + 48 MiB state | 5.39 / 5.68 / 6.58 GB | 3.08 | Apache-2.0 |
+| Gemma 4 12B it | 11.96 B | 262 144 | 16 KiB (8 of 48; 1 global KV head @512) | 4.31 GiB (4.00 + 320 MiB windows) | 6.76 / 7.12 / 8.41 GB | **3.10** | Apache-2.0 |
+| Gemma 4 E4B it | 8.0 B (MoE) | 131 072 | 16 KiB (4 storing full layers after 18 shared) | 2.02 GiB (2.00 + 20 MiB windows) | 4.84 / 4.98 / 5.48 GB | 3.10 | Apache-2.0 |
+| Qwen3.5 4B | 4.66 B | 262 144 | 32 KiB (8 of 32 layers) | 8.00 GiB + 48 MiB state | 2.59 / 2.74 / 3.14 GB | 3.08 | Apache-2.0 |
+| Qwen3-8B | 8.19 B | 40 960 | 144 KiB (36 of 36 layers) | 5.63 GiB | 4.80 / 5.03 / 5.85 GB | 2.46 | Apache-2.0 |
+
+The earlier `KV/token` column was the uniform formula applied to every layer, which is wrong for
+four of the five models: sliding windows cap their own growth and Qwen3.5's 24 GDN layers keep a
+constant state. With the corrected figures every row's KV at native context fits on a 16 GB card
+beside its Q4 weights — 4B 10.41 GiB, 9B 13.02 GiB, 12B 10.61 GiB, E4B 6.53 GiB, Qwen3-8B
+10.10 GiB — so the 4–8 K working window is a quality and workflow decision, not a VRAM wall.
 
 Qwen3-8B's tokenizer spends **26 % more tokens** on the same Russian text than Qwen3.5 or
 Gemma 4, and its window is 41 K. It stays only as a text-only fallback.

@@ -19,11 +19,11 @@ holding 36.7 tok/s against 37.1.
 
 **Why the 4B and not the 27B.** The published artefact does not fit this box: 27B at 4-bit is
 ~15.5 GB against a 16 380 MiB card with ~2 GB of KV on top (16 full-attention layers × 4 KV heads ×
-256 × 2 B = 64 KB/token), and `vllm_looped_qwen38` validates `TP=1` only. Our 4B is 32 layers,
-8 full-attention layers → 32 KB/token (1 GB at 32k), 8 GB bf16, ~2.6 GB at Q4 — it fits, and its
-`model_type` is `qwen3_5_text`, **the same family the plugin registers**
-(`LoopedQwen3_5ForCausalLM`), so the arch override has a real chance of accepting it. Whether it
-does is the cheap gate below, not an assumption.
+256 × 2 (K,V) × 2 B = 64 KB/token), and `vllm_looped_qwen38` validates `TP=1` only. Our 4B is 32
+layers, 8 full-attention layers × 4 × 256 × 2 (K,V) × 2 B = 32 KB/token (1 GB at 32k), 8 GB bf16,
+~2.6 GB at Q4 — it fits, and its `model_type` is `qwen3_5_text`, **the same family the plugin
+registers** (`LoopedQwen3_5ForCausalLM`), so the arch override has a real chance of accepting it.
+Whether it does is the cheap gate below, not an assumption.
 
 **What the 4B arm cannot borrow.** Our product is a non-thinking translator, so the "−52 % tokens"
 half does not transfer — translation length is the target text, not CoT. LoopCD-Hidden is
