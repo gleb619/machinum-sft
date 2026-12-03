@@ -43,6 +43,8 @@ class DataStats:
     approx_tokens: int = 0
     sources: dict[str, int] = field(default_factory=dict)
     approx_tokens_method: str = APPROX_TOKENS_METHOD
+    # Spend of the kept sessions, when the corpus carries `efficiency` blocks.
+    efficiency: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-ready view of the stats."""
@@ -305,6 +307,37 @@ def _normalize(raw: Any) -> tuple[dict | None, str | None]:
     return record, None
 
 
+def _efficiency_of(raw: dict) -> dict | None:
+    """Per-session spend stamped by `at corpus export`; None when unmeasured.
+
+    `data-v2` puts it at the top level and the v1 shape keeps it under `meta`, so both
+    are read. A record from an older export has neither and stays unmeasured: unknown
+    is not a violation, and treating it as one would empty every legacy corpus.
+    """
+    top = raw.get("efficiency")
+    if isinstance(top, dict):
+        return top
+    meta = raw.get("meta")
+    if isinstance(meta, dict) and isinstance(meta.get("efficiency"), dict):
+        return meta["efficiency"]
+    return None
+
+
+def _efficiency_summary(rows: list[dict]) -> dict[str, Any]:
+    """Aggregate the kept records' efficiency blocks; empty when nothing was measured."""
+    if not rows:
+        return {}
+    tokens = [int(row.get("out_tokens") or 0) for row in rows]
+    ratios = [float(row.get("repeat_ratio") or 0.0) for row in rows]
+    return {
+        "sessions": len(rows),
+        "out_tokens": sum(tokens),
+        "mean_out_tokens": round(sum(tokens) / len(rows), 1),
+        "mean_repeat_ratio": round(sum(ratios) / len(rows), 4),
+        "unclean_sessions": sum(1 for row in rows if row.get("clean_end") is not True),
+    }
+
+
 def normalize_record(raw: dict) -> dict | None:
     """Return ``{"messages": [...], "source": str[, "tools": [...]]}`` or None if unusable."""
     record, _ = _normalize(raw)
@@ -454,6 +487,7 @@ def build_dataset(cfg: RunConfig, *, execute: bool = False) -> DataStats:
 
     dropped: dict[str, int] = {}
     kept: list[tuple[str, dict, int]] = []
+    measured: dict[str, dict] = {}
     seen: set[str] = set()
     records_in = 0
 
@@ -463,6 +497,20 @@ def build_dataset(cfg: RunConfig, *, execute: bool = False) -> DataStats:
         if record is None:
             _bump(dropped, reason or "invalid")
             continue
+        efficiency = _efficiency_of(raw)
+        if efficiency is not None:
+            if data.agentic_require_clean_end and efficiency.get("clean_end") is not True:
+                _bump(dropped, "unclean_session")
+                continue
+            ratio = efficiency.get("repeat_ratio")
+            if (
+                data.agentic_max_repeat_ratio is not None
+                and isinstance(ratio, (int, float))
+                and not isinstance(ratio, bool)
+                and ratio > data.agentic_max_repeat_ratio
+            ):
+                _bump(dropped, "repeated_calls")
+                continue
         messages = record["messages"]
         target = _target(messages)
         answer = target.get("content") or ""
@@ -486,6 +534,11 @@ def build_dataset(cfg: RunConfig, *, execute: bool = False) -> DataStats:
             continue
         seen.add(digest)
         kept.append((digest, record, _payload_chars(target)))
+        if efficiency is not None:
+            # One session can contribute many records; key by session, not by record,
+            # or a 40-turn session is counted forty times in the spend summary.
+            session_key = record["source"].split("#", 1)[0] or record["source"] or digest
+            measured[session_key] = efficiency
 
     if records_in == 0:
         raise MsftError(f"no records found in {root}")
@@ -534,6 +587,7 @@ def build_dataset(cfg: RunConfig, *, execute: bool = False) -> DataStats:
         approx_tokens=_approx_tokens(chars),
         sources=dict(sorted(sources.items())),
         approx_tokens_method=APPROX_TOKENS_METHOD,
+        efficiency=_efficiency_summary(list(measured.values())),
     )
 
     if execute:

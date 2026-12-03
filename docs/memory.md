@@ -408,3 +408,20 @@ a redundant duplicate block after a correct patch — a real cost for a patch-on
 Verdict: not adopted. 400 rows is too little to beat a 30B's own priors, and the speed tax makes it
 strictly worse today. The GGUF stays at `out/model-pi-coder-30b.gguf` (18 556 688 128 B, 4.86 BPW)
 for the next round; the next attempt needs a bigger corpus or a task the base demonstrably fails.
+
+## 2026-12-03 — agent-session efficiency (measured, not assumed)
+
+- **`efficiency` is session-level: aggregate per session, never per record.** A 40-turn session
+  becomes many SFT records, each carrying the whole session's spend; summing the blocks over
+  records multiplied the same tokens by the turn count (2 976 370 "tokens" for a corpus whose
+  108 sessions produced 292 514). `data build` keys the summary by `source` before `#`,
+  which reproduces `at corpus build`'s own numbers.
+- **The repeat gate drops few records and many tokens.** On the 401-session store: 3 773 tool
+  calls, 360 byte-identical repeats (9.5 %), 67 sessions with a repeat, 101 sessions ending in
+  `stopReason: error`. Gating `--max-repeat-ratio 0.2 --require-clean-end` removed 91 of 572
+  trainable records (15.9 %) but 35 % of the measured output tokens — looping sessions are the
+  expensive ones, so record count is the wrong way to size the saving.
+- **Both implementations must agree before either is trusted.** agent-tier's export and msft's
+  `data build` gate reported the same split on the same shard (46 `repeated_calls` +
+  45 `unclean_session`); a mismatch is a definition bug, not two views of one fact.
+

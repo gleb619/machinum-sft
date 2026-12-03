@@ -73,6 +73,12 @@ class DataCfg:
     min_chars: int = 50
     max_chars: int = 8000
     max_tokens: int | None = None
+    # Agentic corpora exported by `at corpus export` carry per-session spend under
+    # `efficiency` (top level in data-v2, `meta.efficiency` in v1). Dropping the
+    # sessions that looped or died at the output cap keeps the shard from teaching
+    # the behaviour the next adapter is supposed to remove. Unmeasured records pass.
+    agentic_require_clean_end: bool = False
+    agentic_max_repeat_ratio: float | None = None
 
 
 @dataclass
@@ -330,6 +336,10 @@ def validate_config(cfg: RunConfig) -> list[str]:
         raise MsftError("lora.r must be positive")
     if cfg.lora.alpha <= 0:
         raise MsftError("lora.alpha must be positive")
+    if cfg.data.agentic_max_repeat_ratio is not None and not (
+        0.0 <= cfg.data.agentic_max_repeat_ratio <= 1.0
+    ):
+        raise MsftError("data.agentic_max_repeat_ratio must be between 0 and 1")
     if cfg.train.max_seq_length < 256:
         raise MsftError("train.max_seq_length below 256 is not useful for chapters")
     if cfg.train.packing:

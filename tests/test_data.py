@@ -454,3 +454,108 @@ def test_render_chat_uses_plain_role_markers() -> None:
 def test_render_chat_accepts_raw_fields_and_empty_records() -> None:
     assert render_chat({"user": "u", "reply": "a"}) == "<|user|>\nu\n<|assistant|>\na"
     assert render_chat({}) == ""
+
+# ------------------------------------------------------------------- agentic efficiency
+
+
+def _agentic(source: str, text: str, efficiency: dict | None = None, *, meta: bool = False) -> dict:
+    """One OpenAI-shaped agent record, optionally carrying `at corpus` efficiency."""
+    record: dict[str, Any] = {
+        "messages": [
+            {"role": "user", "content": "fix the bug"},
+            {"role": "assistant", "content": text},
+        ],
+        "source": source,
+    }
+    if efficiency is not None:
+        if meta:
+            record["meta"] = {"efficiency": efficiency}
+        else:
+            record["efficiency"] = efficiency
+    return record
+
+
+CLEAN = {
+    "out_tokens": 100,
+    "tool_calls": 4,
+    "repeat_calls": 0,
+    "repeat_ratio": 0.0,
+    "clean_end": True,
+}
+REPEATY = {
+    "out_tokens": 900,
+    "tool_calls": 10,
+    "repeat_calls": 5,
+    "repeat_ratio": 0.5,
+    "clean_end": True,
+}
+CUT = {
+    "out_tokens": 4096,
+    "tool_calls": 2,
+    "repeat_calls": 0,
+    "repeat_ratio": 0.0,
+    "clean_end": False,
+}
+
+
+def test_agentic_efficiency_gate_drops_unclean_and_repeating_sessions(tmp_path: Path) -> None:
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    write_jsonl(
+        corpus / "records.jsonl",
+        [
+            _agentic("sessions/a.jsonl#1", "fixed it", CLEAN),
+            _agentic("sessions/b.jsonl#1", "fixed it", REPEATY),
+            _agentic("sessions/c.jsonl#1", "partial", CUT),
+            _agentic("sessions/d.jsonl#1", "legacy export, unmeasured"),
+        ],
+    )
+    cfg = cfg_for(
+        tmp_path,
+        input_path=corpus,
+        min_chars=0,
+        max_chars=10_000,
+        val_ratio=0.0,
+        agentic_require_clean_end=True,
+        agentic_max_repeat_ratio=0.2,
+    )
+    stats = build_dataset(cfg)
+
+    assert stats.records_in == 4
+    # The unmeasured record passes: unknown is not a violation.
+    assert stats.records_out == 2
+    assert stats.dropped == {"repeated_calls": 1, "unclean_session": 1}
+    assert stats.efficiency == {
+        "sessions": 1,
+        "out_tokens": 100,
+        "mean_out_tokens": 100.0,
+        "mean_repeat_ratio": 0.0,
+        "unclean_sessions": 0,
+    }
+
+
+def test_agentic_efficiency_is_off_by_default_and_reads_the_v1_meta_shape(tmp_path: Path) -> None:
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    write_jsonl(
+        corpus / "records.jsonl",
+        [
+            _agentic("sessions/a.jsonl#1", "fixed it, clean session", CLEAN, meta=True),
+            _agentic("sessions/b.jsonl#1", "fixed it, looping session", REPEATY, meta=True),
+            _agentic("sessions/c.jsonl#1", "partial edit, cut at the output cap", CUT, meta=True),
+        ],
+    )
+    stats = build_dataset(cfg_for(tmp_path, input_path=corpus, min_chars=0, val_ratio=0.0))
+    assert stats.records_out == 3
+    assert "unclean_session" not in stats.dropped
+    assert stats.efficiency["sessions"] == 3
+    assert stats.efficiency["unclean_sessions"] == 1
+    assert stats.efficiency["out_tokens"] == 100 + 900 + 4096
+
+
+def test_agentic_repeat_ratio_is_validated() -> None:
+    from msft.config import validate_config
+
+    with pytest.raises(MsftError, match="agentic_max_repeat_ratio"):
+        validate_config(cfg_for(Path("/tmp"), agentic_max_repeat_ratio=1.5))
+
