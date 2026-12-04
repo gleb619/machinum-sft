@@ -56,6 +56,26 @@ of the `-np 1` run are the same defect: gemma closes `<translated>` but drops `<
 but the last, so `blockCandidates` sees 1 of 6 lines. The next experiment is a prompt addendum with a
 worked `<result>` example, gated on `fallbackLines` and `calls`.
 
+## The prompt addendum is refuted; the parser was the lever (2026-12-04)
+
+Replaying the 9 real rejected block prompts, a rule plus a worked two-element example changed nothing
+(7/9 replies, 37/47 lines, both arms, deterministic at concurrency 1 and 5). The missing closer is
+weight-shaped, so `blockReplyEntries` now delimits each entry by the next `<result>` opener and accepts
+a value ending at `</translated>`, `</result>` or the segment end; the id-set check still rejects a
+merged entry. Committed in machinum-pipeline `4e1b8b1d` with regressions for 6 openers/1 closer,
+6/4 and a two-ids-in-one-`<result>` merge.
+
+Chapters 1-3, `-np 5`, block 6, concurrency 3, cache off, temp 0:
+
+| arm | chapters stage | per chapter | calls/chapter | fallbackLines | parity |
+| --- | --- | --- | --- | --- | --- |
+| per-line fallbacks | 155.4 s | 51.8 s | 17-21 | 12-15 of 16 | 33/31/33 |
+| lenient parse | **58.7 s** | **19.6 s** | **3** | **0** | 33/31/33 |
+
+Cyrillic 0.92 / 0.98 / 0.99, 0 parity errors, 0 metadata leaks, no foreign-script characters. Against
+the serial 3-chapter arm (383 s) the book path is now 6.5x, and the 21-chapter window should be
+re-measured at this parser before its 606 s figure is quoted again.
+
 ## What we deliberately did not do
 
 - **Speculation on prose.** Measured tau 1.16 on Russian prose (vs 6.49 on code); a verify pass on a MoE
