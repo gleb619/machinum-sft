@@ -37,6 +37,25 @@ synonyms. Continuous batching changes the FP reduction order, so the gate is the
 `lint:parity` + audit on a real book, never a hash comparison. Adopt only if line parity, `no_chatter` and
 the chapter audit match the serial arm.
 
+## A real 3-chapter window: 2.46x, and the block reply is the bottleneck
+
+Chapters 1-3, `block=6`, client concurrency 3, cache off, temp 0 (`MT_ONLY_CHAPTERS=1,2,3`):
+
+| server | chapters stage | per chapter | gate |
+| --- | --- | --- | --- |
+| llama.cpp `-np 1` | 383 s | 128 s | parity 33/31/33, 0 errors, cyr 0.94-1.00 |
+| llama.cpp `-np 5` | 155 s | 52 s | parity 33/31/33, 0 errors, cyr 0.94-1.00 |
+
+63 of 97 lines came back byte-identical; the rest differ in synonyms only, so batching costs no
+structural quality at this window size. The 2.46x stays under the 3.44x ceiling of the 5-prompt bench
+because only three streams were in flight.
+
+**The block reply, not the slot count, is the remaining lever.** In both arms 12-15 of 16 lines per
+chapter fall back to per-line requests (17-21 calls instead of 3). All seven `block-id-set-reject` dumps
+of the `-np 1` run are the same defect: gemma closes `<translated>` but drops `</result>` on every entry
+but the last, so `blockCandidates` sees 1 of 6 lines. The next experiment is a prompt addendum with a
+worked `<result>` example, gated on `fallbackLines` and `calls`.
+
 ## What we deliberately did not do
 
 - **Speculation on prose.** Measured tau 1.16 on Russian prose (vs 6.49 on code); a verify pass on a MoE
