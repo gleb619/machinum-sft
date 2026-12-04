@@ -73,8 +73,25 @@ Chapters 1-3, `-np 5`, block 6, concurrency 3, cache off, temp 0:
 | lenient parse | **58.7 s** | **19.6 s** | **3** | **0** | 33/31/33 |
 
 Cyrillic 0.92 / 0.98 / 0.99, 0 parity errors, 0 metadata leaks, no foreign-script characters. Against
-the serial 3-chapter arm (383 s) the book path is now 6.5x, and the 21-chapter window should be
-re-measured at this parser before its 606 s figure is quoted again.
+the serial 3-chapter arm (383 s) the book path is now 6.5x.
+
+## The whole book at -np 5 (2026-12-04, measured after the lenient parser)
+
+`MT_TRANSLATE_BLOCK_LINES=6 MT_TRANSLATE_CONCURRENCY=5`, cache off, temp 0, `-np 5 -c 24576 -fa on`,
+`pnpm run runner:chapters` over all 21 chapters:
+
+| arm | chapters stage | per chapter | calls/chapter | fallbackLines | parity |
+| --- | --- | --- | --- | --- | --- |
+| `-np 5`, conc 3, fallback parser (earlier full-book run) | 606.4 s | 28.9 s | 17-21 | 12-15 of 16 | 21/21 |
+| **`-np 5`, conc 5, lenient parser** | **458.7 s** | **21.8 s** | **3** (one chapter 10) | **0** (one chapter 6) | **21/21** |
+
+`lint:parity` reports 21 chapters OK, 0 hard errors, Cyrillic 0.91-0.99; one warning class
+(`untranslated-line@1`) in 6 chapters. A frontmatter-stripped audit finds 0 line-count mismatches,
+0 metadata leaks and 0 foreign-script characters. 2.75 chapters/min; the serial arm at 128 s/chapter
+would need ~45 min for the same book.
+
+Point the audit at a frontmatter-free source: `chapters/prepared` carries a 12-line YAML block that
+`scripts/audit_translation.py` counts as prose, so it reports 21/21 false parity failures.
 
 ## What we deliberately did not do
 
