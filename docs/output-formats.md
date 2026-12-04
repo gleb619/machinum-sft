@@ -47,6 +47,23 @@ proofread use the properties format on gemma; keep XML as the 4B's fallback.
 
 Caveat: six cases per format. The w4 24-case set would firm these numbers before a prompt change ships.
 
+## Why this matters for the block reply (loop finding, same day)
+
+The three-chapter pipeline window found the real failure: in block mode gemma closes `<translated>` but
+drops `</result>` on every entry but the last, so the block parser sees 1 of 6 lines and 12-15 of 16
+lines per chapter fall back to individual requests (17-21 calls instead of 3). That is the cost of a
+**nested** XML block with a trailing closer: one missing tag silently degrades the whole batch.
+
+Properties cannot fail that way. `N=translation` has no opening or closing tag, every line stands alone,
+and gemma scored 3/3 on it with ~30 % fewer tokens than XML. So for the translator the argument for
+properties is not "XML is too hard" — it is "properties has no closer to drop". The known remedy for the
+XML block is a worked example in the prompt (measured twice: a bare rule restatement regresses, an
+example fixes it), which is worth doing for the 4B's terms block but is the wrong fight for the
+translator.
+
+Practical split: **terms/NER stay XML** (6/6, and it needs the record structure); **translation and
+proofread use properties** (no closer, cheapest, 100 % structure on gemma).
+
 ## Operational note
 
 Loading these models leaves them resident in ollama (30-minute keep-alive). The vLLM coder lane needs
