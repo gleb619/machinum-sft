@@ -57,7 +57,7 @@ mode is measured to return the dropped sentence in full.
       the 27-char line as a must-not-flag case: `packages/tools/tests/chapter-stage-content-loss.test.ts`.
 - [x] Re-run one full book on the fp8 gemma lane and confirm 21/21 with no unrelieved flags:
       168 s, 64 calls, `fallbackLines` 1 (chapter 12, repaired), `lint:parity` OK 21, audit 0 parity
-      failures / 0 leaks / 0 foreign chars. Branch `feat/t61`, commit `dc521cdd`.
+      failures / 0 leaks / 0 foreign chars. Branch `feat/t61`, commit `1a6e280a`.
 
 ## Done when
 

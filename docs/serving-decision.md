@@ -413,7 +413,7 @@ The threshold comes from the 310-entry scan: `len(source) >= 120 and ratio < 0.7
 true loss, where `ratio < 0.60` alone also flags 27-char `"I've been sleeping badly."` → «Я плохо
 сплю». Regressions: `packages/tools/tests/chapter-stage-content-loss.test.ts` covers the recovered
 entry, the unrecoverable `ContentLossError`, a 27-char source and a 0.77 ratio. Branch `feat/t61`,
-commit `dc521cdd`.
+commit `1a6e280a`.
 
 ## Reopen triggers
 
