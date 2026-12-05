@@ -104,10 +104,41 @@ Point the audit at a frontmatter-free source: `chapters/prepared` carries a 12-l
   an MT tune needs 50k-500k. The misc model remains trainable here; the translator stays a pretrained
   checkpoint.
 
+## vLLM TP2 on gemma-4-12B: bf16 leaves no KV room (2026-12-05)
+
+`google/gemma-4-12B-it` is on the box now: 23 919 549 408 B bf16, 48 layers (40
+`sliding_attention` at window 1024, 8 `full_attention` with `num_global_key_value_heads: 1` and
+`global_head_dim: 512`). The local image (`127.0.0.1:4001/vllm-nightly:nightly`, 0.34.1rc1.dev337)
+registers `Gemma4UnifiedForConditionalGeneration`, so the arm is runnable in principle.
+
+Measured on the 2x16 GB box at `--tensor-parallel-size 2 --dtype bfloat16` (11.95 GB of weights
+per card):
+
+| flags | vLLM verdict |
+| --- | --- |
+| `--gpu-memory-utilization 0.92 --max-model-len 32768` | 3.17 GiB KV needed, 1.82 GiB available; estimated max length 10 752 |
+| `--gpu-memory-utilization 0.96 --max-model-len 8192` | 1.38 GiB KV needed, 0.17 GiB available; estimated max length 896 |
+
+The engine charges ~176 KiB of KV per token per worker: this build allocates the 40
+sliding-attention layers at `max_model_len`, not at the 1024 window. It also keeps 1.5-2.0 GiB per
+card for transient activations. A chapter-shaped batch (5 requests x ~4k tokens) needs ~3.4 GiB of
+KV, so bf16 weights cannot serve it. This is a memory shape, not a flag: the vLLM arm needs a 4-bit
+gemma-4-12B checkpoint (~7 GB, ~8 GiB more KV per card) or an fp8 KV cache.
+
+Meanwhile `llama.cpp -np 5` on the Q4_K_M GGUF measured **107.2 tok/s aggregate** on five
+1,504-1,634-word chapter prompts (1 600 output tokens each, temp 0, `-c 32768`), 21.4-21.5 tok/s
+per stream. That reproduces the committed 107.4 within 0.2 % on independently built prompts. The
+translator stays on llama.cpp.
+
+Four setup facts cost four container starts on 2026-12-05. The image entrypoint is
+`["vllm", "serve"]`, so pass `--entrypoint vllm` and `serve <path>` yourself. `--limit-mm-per-prompt`
+takes a JSON dict, not `k=v` pairs. `/dev/shm` needs `--shm-size` (the 64 MB default fails at engine
+init). While the host driver/library skew persists, a GPU container starts only from explicit
+`--device` mounts plus `-v /var2/cuda178:/opt/drv:ro -e LD_LIBRARY_PATH=/opt/drv`.
+
 ## Reopen triggers
 
-- vLLM serves `Gemma4UnifiedForConditionalGeneration` (confirmed in the local image's model registry);
-  the test is blocked only on the HF weights, which are a 10 GB **incomplete** blob on the box. Download
-  the full checkpoint and compare TP2 against llama.cpp `-np 5` on identical prompts.
+- A 4-bit (AWQ) gemma-4-12B checkpoint exists -> the vLLM TP2 arm becomes testable. bf16 refuses:
+  the weights leave no KV room for a chapter-shaped batch (see the 2026-12-05 section).
 - A second card frees up, or chapters are batched past 5 -> re-tune `-np` and `-c`.
 - A parallel corpus of >=50k pairs exists -> the translator becomes trainable and this decision reopens.
