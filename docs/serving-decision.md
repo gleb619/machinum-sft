@@ -262,6 +262,35 @@ trailing-blank artefact every arm carries.
 Engine start, including torch.compile, reached `/health` 200 within 160 s of `docker run`. The
 coder lane was stopped for the window and restored: `LANE OK` and 13 734 / 13 702 MiB per card.
 
+## `--max-num-seqs 16` on the fp8 lane: 172.4 s, no gain (2026-12-05)
+
+Same container and flags as the seqs-12 arm, one change: `--max-num-seqs 16`, pipeline concurrency 16.
+
+| arm | chapters stage | per chapter | chapters/min | calls | fallbackLines |
+| --- | --- | --- | --- | --- | --- |
+| fp8, seqs 12, conc 12 | 169.4 s | 8.1 s | 7.44 | 63 | 0 |
+| fp8, seqs 16, conc 16 | **172.4 s** | 8.2 s | 7.29 | 63 | 0 |
+
+Run `7072fa33-20261205-green-1gar` (08:21:00 -> 08:23:53 UTC, 173 s window). 21 chapters at 16 slots
+is 1.31 waves, and the engine log shows the queue is already drained: 11 requests running at peak
+with 16.4 % KV use and zero waiting. What is left is generation, not scheduling, so four more slots
+buy nothing — 169.4 against 172.4 s sits inside the run-to-run spread of the same config (the
+seqs-12 arm's own wall was 171.0 s). Every chapter answered in exactly 3 block calls with 0
+fallback lines.
+
+Engine start reached `/health` 200 at 153 s from `docker run`, matching the earlier 160 s.
+
+Gate: `lint:parity` 21 chapters OK, 0 hard errors, Cyrillic 0.97-1.00, the same
+`untranslated-line@1` warning class in 6 chapters (4, 7, 15, 17, 18, 21). Frontmatter-stripped audit
+against `chapters/normalized`: 0 parity failures, 0 metadata leaks, 0 foreign-script characters,
+median length ratio 1.003. Its 21 `empty-line` flags are the trailing newline element (chapter 1 is
+34 source lines against 33 RU lines, blank indices 1-31 identical), not a structural difference.
+
+`--max-num-seqs` stops paying above 12 on this lane. The temporary `mt.local.json` for such a run
+must drop every `vault://openrouter-loop/...` reference, not only `llm.tool`: a leftover `llm.use`
+makes each call fail in ~0.03 s with `unknown entry "openrouter-loop"` under `MT_VAULT=vault.scratch.json`,
+which reads like a server fault.
+
 ## Reopen triggers
 
 - A 4-bit (AWQ) gemma-4-12B checkpoint exists -> the vLLM TP2 arm becomes testable. bf16 refuses:
@@ -270,6 +299,7 @@ coder lane was stopped for the window and restored: `LANE OK` and 13 734 / 13 70
   a real AWQ 4-bit checkpoint would still free another ~3 GiB per card, so re-measure it if one appears.
 - A second card frees up, or chapters are batched past 5 -> re-tune `-np` and `-c`.
 - `--max-num-seqs` 12 on the fp8 lane is measured: 169.4 s against 189.7 s at eight, so the extra
-  slots pay 1.12x (section above). Sixteen slots is untested: 21 chapters is 1.3 waves there, and
-  the KV pool caps full-length requests at 3.14x concurrency.
+  slots pay 1.12x (section above). Sixteen slots is measured too and buys nothing (172.4 s), because
+  21 chapters at 16 slots is 1.31 waves and the queue is already empty; 12 is the ceiling for this
+  book shape.
 - A parallel corpus of >=50k pairs exists -> the translator becomes trainable and this decision reopens.
