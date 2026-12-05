@@ -208,6 +208,35 @@ while the book run was finishing. Chapters 1-10 were re-translated on the same s
 (118.7 s, 11.9 s per chapter) before the gate above, so the 21-chapter tree that passed is one
 server's output, but a sample tree is not safe to measure in while a peer loop is active.
 
+## `--max-num-seqs 8` on the fp8 lane: 189.7 s for the book (2026-12-05)
+
+Same container and flags as above, one change: `--max-num-seqs 8`, pipeline concurrency 8.
+
+| arm | chapters stage | per chapter | chapters/min | calls | fallbackLines |
+| --- | --- | --- | --- | --- | --- |
+| fp8, seqs 5, conc 5 | 263.1 s | 12.5 s | 4.79 | 63 | 0 |
+| **fp8, seqs 8, conc 8** | **189.7 s** | **9.0 s** | **6.64** | **63** | **0** |
+
+1.39x the seqs-5 arm, 1.85x the llama.cpp `-np 8` arm (350.6 s) and 2.42x the `-np 5` arm
+(458.7 s). Run `7072fa33-20261205-red-54e0` (06:59:56.879 → 07:03:04.9 UTC).
+
+The engine reported 102 852 KV tokens (5 032 blocks, 5.03 GiB per worker), "maximum concurrency
+for 32 768 tokens per request: 3.14x", engine init 63.5 s (30.6 s compilation) and `/health` at
+130 s. A five-prompt bench at 1 600 tokens each measured 133.5 tok/s aggregate against 138.7 at
+seqs 5 — the bench does not improve. The book does, because eight chapters are in flight instead
+of five: 21 chapters need 2.6 waves instead of 4.2, and the block calls are short (~600-800
+tokens) where the extra batch slots pay.
+
+Gate: `lint:parity` 21 chapters OK, 0 hard errors, Cyrillic 0.94-1.00, the same
+`untranslated-line@1` warning class in 6 chapters. A frontmatter-stripped audit (source
+`chapters/normalized` minus its YAML block) reports 0 parity failures, 0 metadata leaks, 0
+foreign-script characters and median length ratio 1.001; its 21 `empty-line` flags are the
+trailing-blank artefact, blank structure is identical line by line.
+
+`pgrep` on the pipeline path was empty before the run and all 21 `chapters/ru` mtimes fall inside
+the run window, so no peer run shares the output. The coder lane was stopped for the window and
+restored: `LANE OK` and 13 734 / 13 702 MiB per card afterwards.
+
 ## Reopen triggers
 
 - A 4-bit (AWQ) gemma-4-12B checkpoint exists -> the vLLM TP2 arm becomes testable. bf16 refuses:
@@ -215,4 +244,7 @@ server's output, but a sample tree is not safe to measure in while a peer loop i
   same day by fp8 weights + fp8 KV**, which boots at 32k and beats the `-np 8` book arm by 1.33x;
   a real AWQ 4-bit checkpoint would still free another ~3 GiB per card, so re-measure it if one appears.
 - A second card frees up, or chapters are batched past 5 -> re-tune `-np` and `-c`.
+- `--max-num-seqs` above 8 on the fp8 lane is untested: 21 chapters at eight slots is 2.6 waves,
+  at twelve it is 1.75, but twelve slots bought nothing on llama.cpp and vLLM has not been
+  measured past eight.
 - A parallel corpus of >=50k pairs exists -> the translator becomes trainable and this decision reopens.
