@@ -415,6 +415,42 @@ true loss, where `ratio < 0.60` alone also flags 27-char `"I've been sleeping ba
 entry, the unrecoverable `ContentLossError`, a 27-char source and a 0.77 ratio. Branch `feat/t61`,
 commit `1a6e280a`.
 
+## Block 4 beats block 6 by 1.39x; bigger blocks are slower on this lane too (2026-12-05)
+
+Same container and flags as the seqs-12 arm (fp8 TP2, cache off, temp 0, reasoning off, terms off,
+pipeline concurrency 12), one change: `MT_TRANSLATE_BLOCK_LINES`. Full 21-chapter book each run.
+
+| arm | chapters stage | per chapter | chapters/min | calls | fallbackLines | parity |
+| --- | --- | --- | --- | --- | --- | --- |
+| block 8, gate off (run `blue-0007`) | 208.7 s | 9.9 s | 6.03 | 42 | 0 | - |
+| block 6, seqs 12 (2026-12-05, with gate) | 169.4 s | 8.1 s | 7.44 | 63 | 0 | 21/21 |
+| **block 4, gate on (run `amber-3l3s`)** | **121.9 s** | **5.8 s** | **10.3** | **86** | **2** | **21/21** |
+
+Four calls per chapter instead of three buys 1.39x: 12 slots stay saturated with short blocks, and
+per-request generation time grows faster than the call count falls. Block 8 is the same defect in the
+other direction, 1.23x slower than block 6, so the llama.cpp finding (block 16 = 144 s against block
+6 = 56 s) reproduces on vLLM with a smaller penalty. Block 6 was never the optimum; it was the last
+one measured.
+
+The two `fallbackLines` are the content-loss gate working, not a parser failure: chapters 12 and 18
+each asked 5 calls instead of 4, and the per-line re-ask returned the full line (chapter 12's line 3
+is 230 chars against 253 in the source, fog sentence present). Gate on 121.9 s against gate off
+125.3 s is run-to-run noise; detection plus repair costs 2 requests for the book.
+
+Gate: `lint:parity` 21 chapters OK, 0 hard errors, Cyrillic 0.98-0.99, the same
+`untranslated-line@1` warning class in 6 chapters; frontmatter-stripped audit against
+`chapters/normalized` reports 0 parity failures, 0 metadata leaks, 0 foreign-script characters and
+per-chapter length ratios 0.974-1.054 (no omission-shaped outlier).
+
+**`mt` runs `packages/tools/dist`, and a stale dist silently ran a gate-less book.** The block-4
+gate-off arm above was not planned: `dist` was built at 11:31 UTC, T61 merged at 13:06 UTC, so the
+13:47 UTC run executed the pre-T61 parser. It reported parity 21/21 while chapter 12's line 3 came
+back at 134 chars for a 253-char source — the exact omission the gate exists to catch, invisible to
+the parity linter. `pnpm --filter @mt/tools build` (rc 0, `ContentLossError` in the emitted
+`normalization/translation-stage/lines.js`) then made the second arm above measure the real
+pipeline. Rebuild after every tools merge before quoting a book number, and check the emitted file
+for the symbol the change introduced.
+
 ## Reopen triggers
 
 - A 4-bit (AWQ) gemma-4-12B checkpoint exists -> the vLLM TP2 arm becomes testable. bf16 refuses:
@@ -429,4 +465,8 @@ commit `1a6e280a`.
   slots pay 1.12x (section above). Sixteen slots is measured too and buys nothing (172.4 s), because
   21 chapters at 16 slots is 1.31 waves and the queue is already empty; 12 is the ceiling for this
   book shape.
+- **Block size below 6 is the open lever.** Block 4 measured 121.9 s against block 6's 169.4 s at the
+  same seqs/conc 12 (section above), so the optimum sits under 6. Next: bracket block 3 and block 2,
+  then adopt the winner in the sample's tracked `translate.body.blockLines` only if the gate and the
+  audit stay green at that size.
 - A parallel corpus of >=50k pairs exists -> the translator becomes trainable and this decision reopens.
