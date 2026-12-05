@@ -136,6 +136,32 @@ takes a JSON dict, not `k=v` pairs. `/dev/shm` needs `--shm-size` (the 64 MB def
 init). While the host driver/library skew persists, a GPU container starts only from explicit
 `--device` mounts plus `-v /var2/cuda178:/opt/drv:ro -e LD_LIBRARY_PATH=/opt/drv`.
 
+## `-np 8` / concurrency 8 is the serving config (2026-12-05)
+
+Full 21-chapter book, `block=6`, cache off, temp 0, `MT_LLM_REASONING_EFFORT=none`, gemma-4-12B Q4_K_M
+GGUF, `llama-server -np 8 -c 40960 -fa on -t 8 --cache-ram 0 --alias gemma-4-12B-it`:
+
+| arm | chapters stage | per chapter | calls/chapter | fallbackLines | parity |
+| --- | --- | --- | --- | --- | --- |
+| `-np 5`, conc 5 (2026-12-04) | 458.7 s | 21.8 s | 3 (one chapter 10) | 0 (one chapter 6) | 21/21 |
+| **`-np 8`, conc 8** | **350.6 s** | **16.7 s** | 3 (one chapter 4) | **0** | **21/21** |
+| `-np 12`, conc 12, `-c 55296` (2026-12-05) | 356 s | 17.0 s | 3 (one chapter 4) | 0 | 21/21 |
+
+Twelve slots do not pay: wall 356 s against 349 s of the `-np 8` run, so four more slots bought a 2 %
+regression. Per-stream decode falls as the slot count rises, which cancels the shorter queue. `-np 8` is
+where this ladder stops on two 16 GB cards.
+
+1.31x over the `-np 5` book arm, 3.6 chapters/min. `lint:parity` 21 chapters OK, 0 hard errors, Cyrillic
+0.91-0.99, one warning class (`untranslated-line@1`). The audit against `chapters/normalized` finds 0
+parity mismatches, 0 metadata leaks and 0 foreign-script characters; its 21 `empty-line` flags match the
+2026-12-04 backup's own count (trailing-blank artefact), so they are not a regression.
+
+Run `7072fa33-20261205-lime-ivle` (04:40:35 → 04:46:24 UTC, 348.9 s wall; 21 chapters, 63 block calls,
+one chapter 4 calls, 0 fallback lines).
+
+`-c` is the whole KV pool: 40960 over 8 slots is 5120 tokens per slot. A larger `-np` needs a larger
+`-c`, or the block prompt is truncated at the slot.
+
 ## Reopen triggers
 
 - A 4-bit (AWQ) gemma-4-12B checkpoint exists -> the vLLM TP2 arm becomes testable. bf16 refuses:
