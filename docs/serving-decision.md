@@ -352,6 +352,42 @@ rather than thinking. A single-stream probe of 20-34 tokens at temp 0 answers in
 The lane was stopped for the window and restored: `LANE OK` from a real completion and
 13 734 / 13 702 MiB per card afterwards.
 
+## Block mode drops whole sentences; the parity gate cannot see it (2026-12-05)
+
+Same container and flags as the seqs-12 arm (`block=6`, conc 12, cache off, temp 0, reasoning
+off). The book re-measured at **169 s / 8.0 s per chapter, 63 block calls, 0 fallback lines,
+`lint:parity` 21/21 OK**; the run wrote 21 chapters between 10:40:18 and 10:43:07 UTC.
+
+With `MT_TRANSLATE_DEBUG=1` every block prompt, raw reply and parsed candidate pair lands under
+`/tmp/mt-translate-debug/<chapter>/`. Pairing the 310 candidates by source line and comparing
+length finds **2 real sentence omissions in 310 block entries (0.65 %)**:
+
+| chapter | source | what the reply kept |
+| --- | --- | --- |
+| 12, line 1 | 253 chars, 2 sentences | 112 chars — drops "The fog had come in thick off the water, and the sodium lamps made soft yellow coins of themselves in the air." |
+| 18, line 3 | 270 chars, 3 sentences | 132 chars — drops "Emeka turned the sign to Closed and pulled the blind down over the glass. The shop smelled of solder and cold coffee and varnish." |
+
+Three facts pin the cause to block mode, not to the model or the weights:
+
+- The dumped prompt carries the full source line (`sodium lamps` is in `001-block-prompt.txt`), so
+  nothing upstream truncates it.
+- The same chapter in per-line mode (`MT_TRANSLATE_BLOCK_LINES=1`, same lane, cache off) returns
+  the sentence: "С воды пришел густой туман, и натриевые лампы отбрасывали в воздухе мягкие желтые
+  круги."
+- Two identical retries of the dumped block prompt at temp 0 reproduce the omission (117 and 129
+  chars, no fog) — a retry is not a remedy, and the wording differs between them, so it is the
+  prompt shape rather than sampling.
+
+`lint:parity` stays green because it counts lines and blank positions; a line that loses a sentence
+keeps its index, and chapter ratios only move 0.95 → 0.93. This is the same blind spot that let
+Qingqiu lose 23 % of chapter 8, now reproduced on the adopted model, so the content-ratio gate is
+not an optional quality nicety (machinum-pipeline row T61). The cheap remedy the data supports:
+compare each block entry's length with its source line and re-ask that line in per-line mode, which
+is measured to answer in full.
+
+Lane restored after the window: `docker start vllm-coder`, 13 714 / 13 682 MiB per card, real
+completion returns `LANE OK`.
+
 ## Reopen triggers
 
 - A 4-bit (AWQ) gemma-4-12B checkpoint exists -> the vLLM TP2 arm becomes testable. bf16 refuses:
