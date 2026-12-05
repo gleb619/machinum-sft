@@ -291,6 +291,29 @@ must drop every `vault://openrouter-loop/...` reference, not only `llm.tool`: a 
 makes each call fail in ~0.03 s with `unknown entry "openrouter-loop"` under `MT_VAULT=vault.scratch.json`,
 which reads like a server fault.
 
+## `MT_TRANSLATE_TERMS=on` costs 10.7 % and fails the parity gate (2026-12-05)
+
+Same container and flags as the seqs-12 arm, one change: `MT_TRANSLATE_TERMS=on`, pipeline
+concurrency 12, block 6, cache off, temp 0, reasoning off. The switch is off when the variable is
+unset: `resolveTranslateBodyConfig` returns `terms: undefined` (`options ?? env ?? settings`), which
+the stage logs as `terms=off`, so every book arm in this document ran terms off.
+
+| arm | chapters stage | per chapter | calls | fallbackLines | gate |
+| --- | --- | --- | --- | --- | --- |
+| fp8, seqs 12, terms off | 168.6 s | 8.0 s | 63 | 0 | 21/21 OK |
+| fp8, seqs 12, terms on | **186.7 s** | **8.9 s** | 63 | 0 | **FAIL: 7 line-count** |
+
+Runs `7072fa33-20261205-violet-rfkm` (terms off) and `7072fa33-20261205-teal-56cd` (terms on). The
+terms block costs 10.7 % of the book, not the 24-40 % output share measured on long chapters: every
+chapter pinned 0 glossary terms, so the report is short, and 12 slots hide the extra tokens.
+
+The gate fails for a structural reason, not a translation one. The outputs step writes the reported
+terms as YAML frontmatter into `chapters/ru/<n>.md` (`--- / terms: - ru: … / ---`), and
+`lint:parity` counts those lines against `chapters/prepared`: chapters 3, 4, 6, 8, 12, 13 and 17
+report 46/34/36/46/38/40/36 RU lines against 33/27/29/33/31/33/29. Restoring the terms-off tree
+returns `OK: 21 chapter(s)`. Terms therefore stay off for gate integrity, not only for tokens;
+the parity fix is row T59.
+
 ## Reopen triggers
 
 - A 4-bit (AWQ) gemma-4-12B checkpoint exists -> the vLLM TP2 arm becomes testable. bf16 refuses:
