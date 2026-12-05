@@ -162,9 +162,57 @@ one chapter 4 calls, 0 fallback lines).
 `-c` is the whole KV pool: 40960 over 8 slots is 5120 tokens per slot. A larger `-np` needs a larger
 `-c`, or the block prompt is truncated at the slot.
 
+## fp8 weights + fp8 KV unblock the vLLM arm (2026-12-05)
+
+The bf16 TP2 arm above refused for KV reasons. Two flags change the memory shape without changing
+the checkpoint: `--quantization fp8` (online W8A8 quantisation of the bf16 weights at load) and
+`--kv-cache-dtype fp8`. Measured on the same box, `--tensor-parallel-size 2 --max-model-len 32768
+--gpu-memory-utilization 0.92 --max-num-seqs 5 --max-num-batched-tokens 8192`:
+
+- the engine boots: 5.0 GiB of KV per worker (5 120 blocks) where bf16 KV left 0.09 GiB; the
+  weights cost ~6 GiB per card instead of 11.95.
+- five-prompt bench (`/tmp/bench/bench.py` over `prompts5.json`, 1 600 max tokens, temp 0):
+  **138.7 tok/s aggregate** against the llama.cpp `-np 5` 107.2 on the same script and prompts,
+  +29 %.
+- full 21-chapter book, `block=6`, concurrency 5, cache off, temp 0, reasoning off:
+  **263.1 s = 12.5 s per chapter, 4.79 chapters/min**, 63 block calls, 0 `fallbackLines`.
+  That is 1.33x the `-np 8` arm (350.6 s) and 1.74x the `-np 5` arm (458.7 s).
+- gate: `lint:parity` against `books/book2` reports 21 chapters OK, 0 hard errors, Cyrillic
+  0.94-1.00, one warning class (`untranslated-line@1`) in 6 chapters — the same class the
+  `-np 8` run carried.
+
+Start shape (the host driver skew still forces explicit device mounts):
+
+```bash
+docker run -d --name gemma-vllm \
+  --device /dev/nvidia0 --device /dev/nvidia1 --device /dev/nvidiactl \
+  --device /dev/nvidia-uvm --device /dev/nvidia-uvm-tools \
+  -v /var2/cuda178:/opt/drv:ro -e LD_LIBRARY_PATH=/opt/drv \
+  -v /var2/models/gemma-4-12B-it:/models/gemma:ro --shm-size 8g -p 0.0.0.0:5016:8000 \
+  --entrypoint vllm 127.0.0.1:4001/vllm-nightly:nightly \
+  serve /models/gemma --served-model-name gemma-4-12B-it --tensor-parallel-size 2 \
+  --dtype bfloat16 --quantization fp8 --kv-cache-dtype fp8 --max-model-len 32768 \
+  --gpu-memory-utilization 0.92 --max-num-seqs 5 --max-num-batched-tokens 8192 \
+  --trust-remote-code
+```
+
+The pipeline points at it with `MT_OLLAMA_URL=http://<box>:5016/v1` and
+`MT_OLLAMA_MODEL=gemma-4-12B-it`; vLLM accepts `MT_LLM_REASONING_EFFORT=none` (reasoning_effort
+is not rejected) and the tool path works unchanged. A resident ollama model still has to be
+unloaded first, and `vllm-coder` must be stopped for the window — both lanes want the cards.
+
+Two limits of the measurement: fp8 W8A8 is a quantisation of the bf16 reference, so the text
+differs from Q4_K_M (parity is a structural gate, never a hash), and a peer `practical-fixate`
+run at 06:15:56 UTC deleted `chapters/normalized`, `chapters/prepared` and `chapters/ru` 3-10
+while the book run was finishing. Chapters 1-10 were re-translated on the same server and flags
+(118.7 s, 11.9 s per chapter) before the gate above, so the 21-chapter tree that passed is one
+server's output, but a sample tree is not safe to measure in while a peer loop is active.
+
 ## Reopen triggers
 
 - A 4-bit (AWQ) gemma-4-12B checkpoint exists -> the vLLM TP2 arm becomes testable. bf16 refuses:
-  the weights leave no KV room for a chapter-shaped batch (see the 2026-12-05 section).
+  the weights leave no KV room for a chapter-shaped batch (see the 2026-12-05 section). **Closed the
+  same day by fp8 weights + fp8 KV**, which boots at 32k and beats the `-np 8` book arm by 1.33x;
+  a real AWQ 4-bit checkpoint would still free another ~3 GiB per card, so re-measure it if one appears.
 - A second card frees up, or chapters are batched past 5 -> re-tune `-np` and `-c`.
 - A parallel corpus of >=50k pairs exists -> the translator becomes trainable and this decision reopens.
