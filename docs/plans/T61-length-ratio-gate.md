@@ -45,17 +45,19 @@ mode is measured to return the dropped sentence in full.
 
 ## Steps
 
-- [ ] Decide the owner: `packages/tools` translate-stage assertion (per entry), with the sample's
+- [x] Decide the owner: `packages/tools` translate-stage assertion (per entry), with the sample's
       chapter check as a coarse secondary.
-- [ ] Assert per block entry: flag when `len(source) >= 120` and `len(translated)/len(source) <
+- [x] Assert per block entry: flag when `len(source) >= 120` and `len(translated)/len(source) <
       0.70`; re-ask the flagged entry in per-line mode and keep the longer answer.
-- [ ] Keep the per-chapter ratio at 0.85-1.15: it catches a collapsed chapter, not a dropped
+- [x] Keep the per-chapter ratio at 0.85-1.15: it catches a collapsed chapter, not a dropped
       sentence (gemma chapter 12 reads 0.969).
-- [ ] Make the message name the chapter, the line index, both lengths and the ratio; a flag that
-      survives the re-ask is a hard error.
-- [ ] Regress both shapes (Qingqiu chapter-8 collapse, gemma chapter-12 single-sentence loss) and
-      the 27-char line as a must-not-flag case.
-- [ ] Re-run one full book on the fp8 gemma lane and confirm 21/21 with no unrelieved flags.
+- [x] Make the message name the chapter, the line index, both lengths and the ratio; a flag that
+      survives the re-ask is a hard error (`ContentLossError`).
+- [x] Regress both shapes (Qingqiu chapter-8 collapse, gemma chapter-12 single-sentence loss) and
+      the 27-char line as a must-not-flag case: `packages/tools/tests/chapter-stage-content-loss.test.ts`.
+- [x] Re-run one full book on the fp8 gemma lane and confirm 21/21 with no unrelieved flags:
+      168 s, 64 calls, `fallbackLines` 1 (chapter 12, repaired), `lint:parity` OK 21, audit 0 parity
+      failures / 0 leaks / 0 foreign chars. Branch `feat/t61`, commit `dc521cdd`.
 
 ## Done when
 

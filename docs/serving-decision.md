@@ -388,6 +388,33 @@ is measured to answer in full.
 Lane restored after the window: `docker start vllm-coder`, 13 714 / 13 682 MiB per card, real
 completion returns `LANE OK`.
 
+## The content-loss gate fires on the book and costs one call (2026-12-05)
+
+Row T61, same container and flags as the seqs-12 arm (fp8 TP2, block 6, conc 12, cache off, temp 0,
+reasoning off, terms off): the translate stage now drops a block entry whose source line is at least
+120 chars and whose reply keeps under 70 % of its characters, re-asks that line in per-line mode and
+throws `ContentLossError` when the re-ask is still short.
+
+| arm | chapters stage | per chapter | calls | fallbackLines | parity |
+| --- | --- | --- | --- | --- | --- |
+| fp8, seqs 12, no gate | 169.4 s | 8.1 s | 63 | 0 | 21/21 |
+| **fp8, seqs 12, content gate** | **168 s** | **8.0 s** | **64** | **1** | **21/21** |
+
+The gate fired once, on chapter 12 — the same chapter whose line 1 lost the fog sentence in the
+10:40 run — and the per-line re-ask returned the whole line ("С воды пришел густой туман, и натриевые
+лампы…" is in `chapters/ru/chapter12.md`). The book kept 3 calls per chapter except chapter 12's 4,
+so detection plus repair costs 1 request against 63 for the book, and wall time does not move.
+
+Gate: `lint:parity` 21 chapters OK, the same `untranslated-line@1` warning class in 6 chapters; the
+audit against `chapters/normalized` reports 0 parity failures, 0 metadata leaks, 0 foreign-script
+characters and median length ratio 1.004 (its 21 `empty-line` flags are the trailing-blank artefact).
+
+The threshold comes from the 310-entry scan: `len(source) >= 120 and ratio < 0.70` flags exactly the
+true loss, where `ratio < 0.60` alone also flags 27-char `"I've been sleeping badly."` → «Я плохо
+сплю». Regressions: `packages/tools/tests/chapter-stage-content-loss.test.ts` covers the recovered
+entry, the unrecoverable `ContentLossError`, a 27-char source and a 0.77 ratio. Branch `feat/t61`,
+commit `dc521cdd`.
+
 ## Reopen triggers
 
 - A 4-bit (AWQ) gemma-4-12B checkpoint exists -> the vLLM TP2 arm becomes testable. bf16 refuses:
