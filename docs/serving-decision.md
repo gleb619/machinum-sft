@@ -237,6 +237,31 @@ trailing-blank artefact, blank structure is identical line by line.
 the run window, so no peer run shares the output. The coder lane was stopped for the window and
 restored: `LANE OK` and 13 734 / 13 702 MiB per card afterwards.
 
+## `--max-num-seqs 12` on the fp8 lane: 169.4 s for the book (2026-12-05)
+
+Same container and flags as the seqs-8 arm, one change: `--max-num-seqs 12`, pipeline
+concurrency 12.
+
+| arm | chapters stage | per chapter | chapters/min | calls | fallbackLines |
+| --- | --- | --- | --- | --- | --- |
+| fp8, seqs 8, conc 8 | 189.7 s | 9.0 s | 6.64 | 63 | 0 |
+| **fp8, seqs 12, conc 12** | **169.4 s** | **8.1 s** | **7.44** | **63** | **0** |
+
+Run `7072fa33-20261205-lime-rjha` (07:40:47.511 -> 07:43:36.896 UTC, 171.0 s wall). That is
+1.12x the seqs-8 arm, 2.07x the llama.cpp `-np 8` book arm (350.6 s) and 2.71x the `-np 5` arm
+(458.7 s). Twenty-one chapters at twelve slots is 1.75 waves against 2.6 at eight, and the extra
+slots pay here where llama.cpp's `-np 12` did not (356 s against 349 s). The KV pool is unchanged
+from the seqs-8 arm, so twelve chapter blocks fit without a new memory shape.
+
+Gate: `lint:parity` reports 21 chapters OK, 0 hard errors, Cyrillic 0.98-0.99 and the same
+`untranslated-line@1` warning class in 6 chapters. A frontmatter-stripped audit
+(`chapters/normalized` minus its YAML block) reports 0 parity failures, 0 metadata leaks,
+0 foreign-script characters and median length ratio 0.994. Its 21 `empty-line` flags are the
+trailing-blank artefact every arm carries.
+
+Engine start, including torch.compile, reached `/health` 200 within 160 s of `docker run`. The
+coder lane was stopped for the window and restored: `LANE OK` and 13 734 / 13 702 MiB per card.
+
 ## Reopen triggers
 
 - A 4-bit (AWQ) gemma-4-12B checkpoint exists -> the vLLM TP2 arm becomes testable. bf16 refuses:
@@ -244,7 +269,7 @@ restored: `LANE OK` and 13 734 / 13 702 MiB per card afterwards.
   same day by fp8 weights + fp8 KV**, which boots at 32k and beats the `-np 8` book arm by 1.33x;
   a real AWQ 4-bit checkpoint would still free another ~3 GiB per card, so re-measure it if one appears.
 - A second card frees up, or chapters are batched past 5 -> re-tune `-np` and `-c`.
-- `--max-num-seqs` above 8 on the fp8 lane is untested: 21 chapters at eight slots is 2.6 waves,
-  at twelve it is 1.75, but twelve slots bought nothing on llama.cpp and vLLM has not been
-  measured past eight.
+- `--max-num-seqs` 12 on the fp8 lane is measured: 169.4 s against 189.7 s at eight, so the extra
+  slots pay 1.12x (section above). Sixteen slots is untested: 21 chapters is 1.3 waves there, and
+  the KV pool caps full-length requests at 3.14x concurrency.
 - A parallel corpus of >=50k pairs exists -> the translator becomes trainable and this decision reopens.
