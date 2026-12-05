@@ -314,6 +314,44 @@ report 46/34/36/46/38/40/36 RU lines against 33/27/29/33/31/33/29. Restoring the
 returns `OK: 21 chapter(s)`. Terms therefore stay off for gate integrity, not only for tokens;
 the parity fix is row T59.
 
+## Qingqiu-MT-9B loses 23 % of one chapter and 2.1x on speed (2026-12-05)
+
+Queue item 3: compare `WPS-Qingqiu/Qingqiu-MT-9B` against the served gemma-4-12B on the same book.
+The checkpoint is a dense 9B, `Qingqiu-MT-9B.Q4_K_M.gguf` (5 629 109 536 B, sha verified by its own
+fetcher), served by `llama-server -np 6 -c 24576 -fa on -t 8 --cache-ram 0 --alias qingqiu-mt-9b
+--jinja`. Sample flags identical to the gemma seqs-12 arm: block 6, cache off, temp 0,
+`MT_LLM_REASONING_EFFORT=none`, full 21 chapters, `MT_TRANSLATE_CONCURRENCY=6`.
+
+| arm | chapters stage | per chapter | chapters/min | calls | fallbackLines | parity | median ratio |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| gemma-4-12B fp8, seqs 12, conc 12 | **169.4 s** | **8.1 s** | **7.44** | **63** | **0** | 21/21 | 1.003 |
+| Qingqiu-MT-9B Q4_K_M, `-np 6`, conc 6 | 359.0 s | 17.1 s | 3.51 | 152 | 68 (12 chapters) | 21/21 | 1.018 |
+
+Run `7072fa33-20261205-violet-lpco`, backup `runs/Q-qingqiu`. Single-stream decode 47.7 tok/s
+(34 tokens, 691 ms) against the gemma vLLM lane's 133-139 aggregate, so part of the gap is the 9B
+Q4 on llama.cpp; the block protocol is the larger half. Qingqiu fails the `<id>N</id>` block reply
+on 12 of 21 chapters (chapter 6 alone: 17 calls, 12 fallback lines), which is why 152 calls replace
+63 and the stage runs 2.1x longer.
+
+The decisive defect is silent content loss, and line parity cannot see it. Chapter 8 reports 16/16
+lines with `fallbackLines=0`, yet its two longest paragraphs — the detective's account of the
+Anselm and of the declined inspections (433 and 350 chars) — come back as their opening question
+only (`— А «Ансельм»?`, `— Кто их отклонил?`). Chapter 8 is 3 145 chars against 4 082 in the
+source (ratio 0.77); every other chapter sits at 0.96-1.06 and the whole-book median hides it.
+gemma on the same source keeps 4 227 chars and both paragraph bodies. The only tell is the
+per-chapter length ratio, and 0.77 is what an omission looks like.
+
+Where qingqiu does translate, quality is comparable: in chapter 2 both arms render "alarm" and
+"biscuit tin" correctly, gemma slightly closer (`Сигнализация`, `банка из-под печенья`). It is
+not adopted: gemma stays the translator, and a length-ratio gate per chapter is row T61.
+
+`reasoning_effort: none` is required here too and the GGUF template honours it: without it the reply
+is `content: ""` with 34 think tokens and `finish_reason: stop`, which reads as an empty answer
+rather than thinking. A single-stream probe of 20-34 tokens at temp 0 answers in ~0.7 s.
+
+The lane was stopped for the window and restored: `LANE OK` from a real completion and
+13 734 / 13 702 MiB per card afterwards.
+
 ## Reopen triggers
 
 - A 4-bit (AWQ) gemma-4-12B checkpoint exists -> the vLLM TP2 arm becomes testable. bf16 refuses:
@@ -321,6 +359,9 @@ the parity fix is row T59.
   same day by fp8 weights + fp8 KV**, which boots at 32k and beats the `-np 8` book arm by 1.33x;
   a real AWQ 4-bit checkpoint would still free another ~3 GiB per card, so re-measure it if one appears.
 - A second card frees up, or chapters are batched past 5 -> re-tune `-np` and `-c`.
+- Qingqiu-MT-9B measured and not adopted: 2.1x slower, 68 fallback lines, 23 % of chapter 8 lost
+  while line parity stayed green. Reopen only with a block-protocol fix and a per-chapter
+  length-ratio gate (row T61).
 - `--max-num-seqs` 12 on the fp8 lane is measured: 169.4 s against 189.7 s at eight, so the extra
   slots pay 1.12x (section above). Sixteen slots is measured too and buys nothing (172.4 s), because
   21 chapters at 16 slots is 1.31 waves and the queue is already empty; 12 is the ceiling for this
