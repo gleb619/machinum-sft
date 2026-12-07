@@ -49,8 +49,8 @@ def suspicious(text: str) -> list[str]:
 def audit_chapter(src: Path, dst: Path) -> dict:
     en = src.read_text(encoding="utf-8")
     ru = dst.read_text(encoding="utf-8")
-    en_lines = en.split("\n")
-    ru_lines = ru.split("\n")
+    en_lines = en.rstrip("\n").split("\n")
+    ru_lines = ru.rstrip("\n").split("\n")
     body = [i for i, line in enumerate(en_lines) if line.strip() and not line.startswith("#")]
     comparable = len(ru_lines) >= len(en_lines)
     blanks = [i for i in body if not ru_lines[i].strip()] if comparable else body
