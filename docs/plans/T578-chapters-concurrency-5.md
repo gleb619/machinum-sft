@@ -54,3 +54,23 @@ chapters written, retry rows 0, `calls` <= 85, `fallbackLines` <= 1, and the aud
 ## Keywords consumed by at compose
 
 concurrency, llama-server, translate, chapters, wall
+
+## Result
+
+Graded 2026-12-07 18:44 by the controller from `out/weekend/T70/RESULT.md`,
+`runs/t70c5b/timings.json` and the audit.
+
+- Arm `t70c5b` (concurrency 5, cache off, block 4, gemma-heretic on `llama-server -np 5`):
+  chapters **357 910 ms**, 21/21 written, rc 0, **85 calls**, **0 retries**, `fallbackLines` 1.
+- Control T68 `t68lane` (concurrency 3, same tree, same tag): **371 772 ms**, 85 calls, 0 retries,
+  `fallbackLines` 1.
+- Delta **-3.73 %** — inside the 5 % noise band, so **not measurable**; the -15 % gate is missed.
+- Audit (skill copy; the repo copy still reports a bogus `empty lines 21`): 21/21 translated,
+  parity 0, metadata 0, empty 0, foreign 0, median ratio 1.017. ch12 fog and ch18 `Эмека` present.
+- Lane restored: `gemma-llama` removed, `vllm-coder` answers `"OK!"` on :5013,
+  13 770 / 13 738 MiB per card; `mt.json` back to `3ffd86c2`, `mt.local.json` to `6e56fbdc`.
+
+Verdict: **refuted** — the client was not the bottleneck. `docker logs gemma-llama` shows five
+slots at 20-21 t/s per stream under concurrency 5, so the same 85 calls cost the same wall with
+more streams: the stage is compute-bound at ~4.2 s per call. Concurrency 3 stays the product
+setting. Reopen only if the per-call prompt shrinks (shorter slots) or `-np` rises on faster cards.
