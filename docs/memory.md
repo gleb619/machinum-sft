@@ -425,3 +425,21 @@ for the next round; the next attempt needs a bigger corpus or a task the base de
   `data build` gate reported the same split on the same shard (46 `repeated_calls` +
   45 `unclean_session`); a mismatch is a definition bug, not two views of one fact.
 
+
+## 2026-12-07 — an env-only arm on the sample is not an arm (all measured)
+
+- **`mt.local.json` outranks every `MT_LLM_*` knob, and `llm.use` resolves even when the tool is
+  ollama.** Three T67 launches died in 9 s at `Stage 'ollama/prepare'`: the sample's
+  `llm.model.translate` still named the router tag and `llm.use` still held
+  `vault://openrouter-loop/<model>`, so the prepare stage resolved a vault ref the local lane never
+  needed. Patching `MT_LLM_TOOL=ollama` and `MT_LLM_MODEL=<alias>` alone changes nothing. For a
+  local-lane arm, rewrite `llm.tool`, `llm.use` (empty), `llm.model` and every `llm.model.<stage>`
+  in `mt.local.json`, then restore the file by sha.
+- **A plaintext key in `~/.mt/vault.json` blocks every run, including a local one.** Point
+  `MT_VAULT` at an empty scratch vault (`{"version":1,"entries":{}}`) for the arm; the error names
+  the entry but the fix is the file it searched.
+- **A probe script with no `trap` leaves the arm's config behind.** The 1-chapter probe patched
+  `mt.json` (`llm.cache` false) and had no restore, so the next attempt backed up the patched file
+  and "restored" it — the tracked sha drifted from `3ffd86c2…` without any diff being noticed. Every
+  script that patches a tracked config keeps its own backup and a `trap … EXIT` restore, and grading
+  compares the sha, not the file's look.
