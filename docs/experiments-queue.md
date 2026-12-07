@@ -43,8 +43,9 @@ becomes workable when its board plan names one:
 ```
 
 `add` validates the name against the catalog (`CatalogError`, exit 2, if it is not a recipe),
-dedupes on `(origin, recipe)` — `origin` is `manual:<id>` or `fallback:<day>` — and inserts a
-`queued` row; `tick` starts the cheapest one, one at a time, and records the verdict. `sync` no
+dedupes on `(origin, recipe)` against **active** rows (`queued`/`running`) — `origin` is
+`manual:<id>` or `fallback:<day>` — and inserts a `queued` row; a terminal row never blocks a
+retry. `tick` starts the cheapest one, one at a time, and records the verdict. `sync` no
 longer reads notes: a note that still carries `experiment_job:` is counted as `notes_ignored` and
 named on stderr, and nothing is queued (T41 closed that path on 2026-11-29).
 
@@ -146,6 +147,7 @@ CREATE TABLE jobs (
   status TEXT NOT NULL,         -- queued | running | done | failed | skipped
   remote_id TEXT,               -- the worker's job id (equal to `id`)
   started_at TEXT, finished_at TEXT, rc INTEGER, log_path TEXT, error TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,  -- infra failures so far; retry budget is 3
   metrics TEXT                  -- JSON: watched_s, timed_out, est/actual minutes
 );
 ```
@@ -159,12 +161,19 @@ The statuses are the whole state machine:
 queued ──tick──▶ running ──done────▶ done
    ▲                │  └──failed────▶ failed
    │                └──watch timeout─▶ failed (error says the box may still be running it)
-   └──signal failed (box unreachable): back to queued
+   ├──signal failed (box unreachable): back to queued
+   └──signal failed (infra, e.g. pull aborted): back to queued, up to 3 attempts, then failed
 queued ──config not committed──▶ skipped
 ```
 
 `skipped` is reserved for "we refused to signal it": an uncommitted or missing config, which
 the box would only discover ten minutes into the container run.
+
+An **infra failure** reached the box but ran nothing — a `git pull` the box cannot
+fast-forward, for example. `tick` puts the row back to `queued` and records the reason, so the
+next tick retries it. After three attempts it is terminal `failed` with `infra retry budget
+exhausted`; a box nobody fixed must not be retried forever. Because `sync` dedupes only active
+rows, a terminal `failed` fallback is queued again the same day.
 
 ## The commands
 
@@ -275,6 +284,7 @@ slug and the recipe, and queues nothing. A note is prose; the board row is what 
 | What you see | What it means | First command |
 | --- | --- | --- |
 | `box unreachable: 3 queued`, exit 0 | ssh failed or timed out: nothing was signalled and the rows went back to `queued` with the reason | `msft remote status --execute`, then `msft experiments list` and read `error` |
+| row `failed` with `rc=None` and a pull/signal error | an infra failure: the box was reached but the job never ran. `tick` re-queues it automatically up to the retry budget (3 attempts), then marks it `failed` with `infra retry budget exhausted`; `sync` no longer treats a terminal row as a duplicate | fix the box (`git status` there; clean the blocking file), then `msft experiments tick --execute` |
 | `N refused (config not committed)`, row `skipped` | the catalog names a config that is not in `HEAD` (or has uncommitted changes): the box runs a `git clone`, so this job would fail ten minutes later | `git status -- <config>`, commit and push, then `msft experiments tick --execute` |
 | exit 2, `unknown recipe '…'` | the note proposed a name that is not in the catalog, or the catalog is unreadable | `msft experiments catalog`; the note's `experiment_job.recipe` is the thing to fix |
 | `notes_ignored` > 0 after `sync` | a note still carries `experiment_job:`; nothing was queued (T41) | file the board row that describes it (`at kanban add --plan …`) or ignore it; the prose stays in `experiments.md` |
@@ -294,8 +304,9 @@ run, and the recipes are cheap enough that a re-run is a real cost on a real car
   menu is still a human diff.
 - **It does not touch the material pipeline.** `sync` reads the notes and `experiments.md`;
   it writes neither. A day whose notes have no block simply queues nothing.
-- **It does not retry a failed job.** A failed row stays failed; the fix is a new recipe or a
-  new `add`, so a broken config cannot burn the same GPU hour every night.
+- **It does not retry a failed run.** A job that ran and failed stays failed; the fix is a new
+  recipe or a new `add`, so a broken config cannot burn the same GPU hour every night. An
+  *infra* failure ran nothing and is retried automatically, up to three attempts.
 - **It does not run two jobs at once**, even on a weekend drain: the card is the limit, and
   the worker queue is the enforcement, not this module.
 - **It does not sync data to the box.** A job that needs a new dataset is a `remote sync`

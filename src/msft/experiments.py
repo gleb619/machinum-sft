@@ -59,6 +59,9 @@ WEEKEND_SECONDS = 21_600
 
 POLL_SECONDS = 20.0
 MIN_TIME_BUDGET_S = 60
+# An infra failure (a pull the box cannot fast-forward) ran nothing, so a re-tick may succeed;
+# after this many attempts the row is terminal, so a box nobody fixed cannot be retried forever.
+INFRA_ATTEMPT_LIMIT = 3
 TAIL_LINES = 40
 HYPOTHESIS_LIMIT = 300
 ERROR_LIMIT = 600
@@ -86,10 +89,15 @@ CREATE TABLE IF NOT EXISTS jobs (
   rc INTEGER,
   log_path TEXT,
   error TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
   metrics TEXT
 );
 CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, est_minutes, created_at);
 """
+
+ADDED_COLUMNS: dict[str, dict[str, str]] = {
+    "jobs": {"attempts": "INTEGER NOT NULL DEFAULT 0"},
+}
 
 _TOP_KEYS = ("recipes", "fallback")
 _RECIPE_KEYS = ("kind", "config", "args", "est_minutes", "what")
@@ -379,6 +387,20 @@ def resolve_budget(
 # --- sqlite ---------------------------------------------------------------
 
 
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Add the columns `CREATE TABLE IF NOT EXISTS` cannot add to a queue file written earlier.
+
+    An old `experiments.db` is the record of runs already paid for; rebuilding it to gain a
+    column would throw that away. Idempotent: `PRAGMA table_info` is the check, and a fresh
+    database already has every column from `SCHEMA`.
+    """
+    for table, columns in ADDED_COLUMNS.items():
+        have = {str(row["name"]) for row in conn.execute(f"PRAGMA table_info({table})")}
+        for name, decl in columns.items():
+            if name not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+
+
 @contextlib.contextmanager
 def _writer(path: Path) -> Iterator[sqlite3.Connection]:
     """Open the queue for writing, autocommit, and always close.
@@ -391,6 +413,7 @@ def _writer(path: Path) -> Iterator[sqlite3.Connection]:
     conn.row_factory = sqlite3.Row
     try:
         conn.executescript(SCHEMA)
+        _migrate(conn)
         yield conn
     finally:
         conn.close()
@@ -434,12 +457,18 @@ def _next_id(conn: sqlite3.Connection, day: str) -> str:
 
 
 def _pairs(conn: sqlite3.Connection | None) -> set[tuple[str, str]]:
-    """The (origin, recipe) pairs already queued — what `sync` dedupes against."""
+    """The (origin, recipe) pairs `sync` dedupes against — active rows only.
+
+    A terminal row never blocks a retry: a `failed` `fallback:<day>` can be queued again the
+    same day, while a `queued` or `running` row is already on its way.
+    """
     if conn is None:
         return set()
     return {
         (str(row["origin"]), str(row["recipe"]))
-        for row in conn.execute("SELECT origin, recipe FROM jobs")
+        for row in conn.execute(
+            "SELECT origin, recipe FROM jobs WHERE status IN ('queued', 'running')"
+        )
     }
 
 
@@ -479,7 +508,8 @@ def sync(cfg: ExperimentsCfg, day: str | None = None, dry_run: bool = False) -> 
     becomes a queued job. A note that still carries the legacy `experiment_job:` block is
     counted as `notes_ignored` and named on stderr with the command that would file it
     properly; one bad frontmatter must not stop a day's queue. The only row this function can
-    insert is the catalog's `fallback:<day>`, once per day.
+    insert is the catalog's `fallback:<day>`, once per day while a row for it is active; a
+    terminal `failed` fallback is not a duplicate, so a later sync re-queues it.
     """
     chosen = day or today()
     counters: dict[str, Any] = {
@@ -713,8 +743,11 @@ def _pull_refusal(detail: str) -> str:
 def _signal(cfg: ExperimentsCfg, job: dict[str, Any]) -> dict[str, Any]:
     """Queue one job on the box. The seam the tests patch instead of opening an ssh session.
 
-    Returns `{ok, unreachable, error, returncode}` and never raises: a dropped link is a state
-    of the world, not an exception a scheduler should turn into a traceback.
+    Returns `{ok, unreachable, retriable, error, returncode}` and never raises: a dropped link
+    is a state of the world, not an exception a scheduler should turn into a traceback.
+    `unreachable` means ssh never reached the box; `retriable` means it did reach it and the
+    failure was infra (a pull it cannot fast-forward), so `tick` may put the row back in the
+    queue. The two never overlap: an unreachable box takes its own branch.
     """
     from msft import deploy  # imported here so `catalog`/`list` need no worker config
 
@@ -729,10 +762,12 @@ def _signal(cfg: ExperimentsCfg, job: dict[str, Any]) -> dict[str, Any]:
         pulled = deploy.pull(spec, execute=True)
         if not pulled.get("ok"):
             rc = pulled.get("returncode")
+            unreachable = rc in (127, 255)
             detail = pulled.get("stderr") or pulled.get("stdout") or "git pull failed on the box"
             return {
                 "ok": False,
-                "unreachable": rc in (127, 255),
+                "unreachable": unreachable,
+                "retriable": not unreachable,
                 "error": _trim(_pull_refusal(detail)),
                 "returncode": rc,
             }
@@ -745,13 +780,20 @@ def _signal(cfg: ExperimentsCfg, job: dict[str, Any]) -> dict[str, Any]:
             execute=True,
         )
     except MsftError as exc:
-        return {"ok": False, "unreachable": True, "error": _trim(str(exc)), "returncode": None}
+        return {
+            "ok": False,
+            "unreachable": True,
+            "retriable": False,
+            "error": _trim(str(exc)),
+            "returncode": None,
+        }
     ok = bool(result.get("ok"))
     rc = result.get("returncode")
     detail = result.get("stderr") or result.get("stdout") or "signal failed"
     return {
         "ok": ok,
         "unreachable": rc in (127, 255),
+        "retriable": False,
         "error": None if ok else _trim(detail),
         "returncode": rc,
     }
@@ -828,6 +870,26 @@ def _finish(
             ident,
         ),
     )
+
+
+def _requeue_within_budget(conn: sqlite3.Connection, ident: str, error: str) -> bool:
+    """Count one infra attempt and put the row back to `queued` while the budget lasts.
+
+    Returns False once the row has spent `INFRA_ATTEMPT_LIMIT` attempts, so the caller makes
+    it terminal instead of retrying a box that will not pull. The row keeps `finished_at`
+    NULL: it is queued again, not booked.
+    """
+    row = conn.execute("SELECT attempts FROM jobs WHERE id = ?", (ident,)).fetchone()
+    attempts = int(row["attempts"] if row is not None else 0) + 1
+    conn.execute("UPDATE jobs SET attempts = ? WHERE id = ?", (attempts, ident))
+    if attempts >= INFRA_ATTEMPT_LIMIT:
+        return False
+    conn.execute(
+        "UPDATE jobs SET status = 'queued', started_at = NULL, remote_id = NULL, error = ? "
+        "WHERE id = ?",
+        (_trim(error), ident),
+    )
+    return True
 
 
 def _watch(cfg: ExperimentsCfg, job: dict[str, Any], deadline: float) -> dict[str, Any]:
@@ -935,6 +997,7 @@ def tick(
         "finished": [],
         "refused": [],
         "failed": 0,
+        "retried": 0,
         "reaped": 0,
         "box_busy": False,
         "box_unreachable": False,
@@ -1013,6 +1076,16 @@ def tick(
                     payload["error"] = error
                     _log(f"tick: box unreachable ({error}); stopping")
                     break
+                if signal.get("retriable"):
+                    if _requeue_within_budget(conn, str(job["id"]), error):
+                        payload["started"].remove(job["id"])
+                        payload["retried"] += 1
+                        _log(
+                            f"tick: {job['id']} ({job['recipe']}) infra failure, "
+                            f"back to queue: {error}"
+                        )
+                        continue
+                    error = "infra retry budget exhausted"
                 _finish(conn, str(job["id"]), "failed", None, error=error)
                 payload["failed"] += 1
                 payload["finished"].append(
@@ -1120,12 +1193,13 @@ def _job_line(job: dict[str, Any]) -> str:
 
 
 def format_sync(payload: dict[str, Any]) -> str:
-    """Counters of one sync, in the voice of `material report`."""
+    """Counters of one sync; a duplicate is an already-active row, never a past failure."""
     suffix = " (dry run, nothing written)" if payload.get("dry_run") else ""
     return (
         f"experiments sync {payload.get('date')}: {payload.get('scanned', 0)} notes → "
-        f"{payload.get('queued', 0)} queued, {payload.get('duplicates', 0)} duplicates, "
-        f"{payload.get('notes_ignored', 0)} ignored (proposals live on the board){suffix}"
+        f"{payload.get('queued', 0)} queued, {payload.get('duplicates', 0)} duplicates "
+        f"(already active), {payload.get('notes_ignored', 0)} ignored "
+        f"(proposals live on the board){suffix}"
     )
 
 

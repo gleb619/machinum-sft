@@ -150,11 +150,13 @@ class Box:
         *,
         busy: bool = False,
         unreachable: bool = False,
+        infra: bool = False,
     ) -> None:
         self.signalled: list[tuple[str, str]] = []
         self.verdicts = verdicts or {}
         self.busy = busy
         self.unreachable = unreachable
+        self.infra = infra
         self.polls = 0
 
     def signal(self, _cfg: experiments.ExperimentsCfg, job: dict[str, Any]) -> dict[str, Any]:
@@ -162,11 +164,26 @@ class Box:
             return {
                 "ok": False,
                 "unreachable": True,
+                "retriable": False,
                 "error": "ssh exited 255",
                 "returncode": 255,
             }
+        if self.infra:
+            return {
+                "ok": False,
+                "unreachable": False,
+                "retriable": True,
+                "error": "box could not fast-forward (push the commit first)",
+                "returncode": 1,
+            }
         self.signalled.append((str(job["id"]), str(job["recipe"])))
-        return {"ok": True, "unreachable": False, "error": None, "returncode": 0}
+        return {
+            "ok": True,
+            "unreachable": False,
+            "retriable": False,
+            "error": None,
+            "returncode": 0,
+        }
 
     def state(self, _cfg: experiments.ExperimentsCfg, remote_id: str) -> dict[str, Any]:
         self.polls += 1
@@ -376,6 +393,52 @@ def test_sync_falls_back_to_the_cheapest_recipe_once_per_day(
     second = experiments.sync(cfg, day=DAY)
     assert second["queued"] == 0
     assert second["duplicates"] == 1
+    assert len(experiments.list_jobs(cfg=cfg)) == 1
+
+
+def test_sync_requeues_a_failed_fallback_the_same_day(
+    tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A terminal row is not a duplicate: a failed fallback can be queued again."""
+    data = copy.deepcopy(CATALOG)
+    data["fallback"] = "cheap"
+    monkeypatch.setenv("MSFT_MATERIAL_DIR", str(tmp_path / "material"))
+    cfg = experiments.load_catalog(write_catalog(tmp_path, data), repo=repo)
+
+    first = experiments.sync(cfg, day=DAY)
+    assert first["queued"] == 1
+    with experiments._writer(cfg.db_path) as conn:
+        conn.execute("UPDATE jobs SET status = 'failed', error = 'pull failed'")
+
+    second = experiments.sync(cfg, day=DAY)
+
+    assert second["queued"] == 1
+    assert second["duplicates"] == 0
+    rows = experiments.list_jobs(cfg=cfg)
+    assert len(rows) == 2
+    assert len({row["id"] for row in rows}) == 2
+    assert {row["origin"] for row in rows} == {f"fallback:{DAY}"}
+
+
+def test_sync_dedupes_an_active_fallback(
+    tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A queued or running row still blocks a second copy; dedupe means already active."""
+    data = copy.deepcopy(CATALOG)
+    data["fallback"] = "cheap"
+    monkeypatch.setenv("MSFT_MATERIAL_DIR", str(tmp_path / "material"))
+    cfg = experiments.load_catalog(write_catalog(tmp_path, data), repo=repo)
+
+    experiments.sync(cfg, day=DAY)
+    queued = experiments.sync(cfg, day=DAY)
+    assert queued["queued"] == 0
+    assert queued["duplicates"] == 1
+
+    with experiments._writer(cfg.db_path) as conn:
+        conn.execute("UPDATE jobs SET status = 'running'")
+    running = experiments.sync(cfg, day=DAY)
+    assert running["queued"] == 0
+    assert running["duplicates"] == 1
     assert len(experiments.list_jobs(cfg=cfg)) == 1
 
 
@@ -609,6 +672,50 @@ def test_tick_leaves_the_row_queued_when_the_box_is_unreachable(
     assert "box unreachable: 1 queued" in experiments.format_tick(result)
 
 
+def test_tick_requeues_a_retriable_signal_failure(
+    cfg: experiments.ExperimentsCfg, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An infra failure ran nothing, so the row waits for the next tick instead of failing."""
+    job = experiments.add_job("cheap", cfg=cfg)
+    box = Box(infra=True).install(monkeypatch)
+
+    result = experiments.tick(cfg, budget=1, execute=True, day=DAY)
+
+    assert result["retried"] == 1
+    assert result["failed"] == 0
+    assert result["started"] == []
+    row = experiments.list_jobs(cfg=cfg)[0]
+    assert row["status"] == "queued"
+    assert row["attempts"] == 1
+    assert row["remote_id"] is None
+    assert row["finished_at"] is None
+    assert "could not fast-forward" in (row["error"] or "")
+
+    box.infra = False
+    again = experiments.tick(cfg, budget=1, execute=True, day=DAY)
+
+    assert box.signalled == [(job["id"], "cheap")]
+    assert again["finished"] == [{"id": job["id"], "status": "done", "rc": 0}]
+    assert experiments.list_jobs(cfg=cfg)[0]["status"] == "done"
+
+
+def test_tick_makes_an_infra_failure_terminal_after_the_retry_budget(
+    cfg: experiments.ExperimentsCfg, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Three infra attempts exhaust the budget; the fourth verdict is terminal, not a loop."""
+    experiments.add_job("cheap", cfg=cfg)
+    Box(infra=True).install(monkeypatch)
+
+    results = [experiments.tick(cfg, budget=1, execute=True, day=DAY) for _ in range(3)]
+
+    assert [item["retried"] for item in results] == [1, 1, 0]
+    assert results[-1]["failed"] == 1
+    row = experiments.list_jobs(cfg=cfg)[0]
+    assert row["status"] == "failed"
+    assert row["attempts"] == experiments.INFRA_ATTEMPT_LIMIT
+    assert row["error"] == "infra retry budget exhausted"
+
+
 UNTRACKED_PULL = (
     "error: The following untracked working tree files would be overwritten by merge:\n"
     "\tconfigs/w6-misc.yaml\n"
@@ -650,6 +757,8 @@ def test_signal_names_an_untracked_file_that_blocks_the_pull(
 
     error = str(result["error"])
     assert result["ok"] is False
+    assert result["unreachable"] is False
+    assert result["retriable"] is True
     assert "untracked file blocking the pull" in error
     assert "configs/w6-misc.yaml" in error
     assert "could not fast-forward" not in error
@@ -663,12 +772,15 @@ def test_signal_keeps_the_generic_reason_for_other_pull_failures(
 
     result = experiments._signal(cfg, job)
 
+    assert result["unreachable"] is False
+    assert result["retriable"] is True
     assert "could not fast-forward" in str(result["error"])
 
 
-def test_tick_books_a_pull_aborted_by_an_untracked_file_with_its_reason(
+def test_tick_requeues_a_pull_aborted_by_an_untracked_file(
     cfg: experiments.ExperimentsCfg, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A pull the box cannot fast-forward is infra: nothing ran, so the row goes back to queue."""
     queue(cfg, "cheap")
     stub_pull(monkeypatch, ok=False, returncode=1, stderr=UNTRACKED_PULL)
     monkeypatch.setattr(experiments, "_box_busy", lambda _cfg: False)
@@ -684,17 +796,12 @@ def test_tick_books_a_pull_aborted_by_an_untracked_file_with_its_reason(
     result = experiments.tick(cfg, budget=1, execute=True, day=DAY)
 
     row = experiments.list_jobs(cfg=cfg)[0]
-    assert row["status"] == "failed"
+    assert row["status"] == "queued"
     assert row["rc"] is None
+    assert row["remote_id"] is None
     assert "untracked file blocking the pull" in (row["error"] or "")
-    assert result["failed"] == 1
-    assert "untracked" in result["finished"][0]["error"]
-    tick_line = experiments.format_tick(result)
-    assert "untracked" in tick_line
-    assert "watch lost" not in tick_line
-    report_line = experiments.format_report(experiments.report(cfg, day=DAY))
-    assert "untracked" in report_line
-    assert "watch lost" not in report_line
+    assert result["retried"] == 1
+    assert result["failed"] == 0
     list_text = experiments.format_list(experiments.list_jobs(cfg=cfg))
     assert "untracked" in list_text
     # git's stderr is multi-line; the row must stay one row.
