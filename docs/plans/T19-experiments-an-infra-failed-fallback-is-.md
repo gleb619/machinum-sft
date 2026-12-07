@@ -65,7 +65,7 @@ Estimated: 25m35s
 
 ## Result
 
-- 2026-12-07 13:02 — accepted. `_signal` returns `retriable` beside `unreachable`; `tick`
+- 2026-12-07 12:55 — accepted. `_signal` returns `retriable` beside `unreachable`; `tick`
   re-queues a retriable row and counts it in `retried`; an `attempts` column bounds the loop at
   `INFRA_ATTEMPT_LIMIT = 3`, then the row is terminal `failed` with `infra retry budget
   exhausted`. `_pairs` filters `status IN ('queued','running')`, so a terminal `failed` fallback
