@@ -464,7 +464,10 @@ both cards, so the translation lane is taken and released by one script, never b
 
 `stop` is the load-bearing half: it is idempotent, waits 30 s for a killed warm's lock and then
 restores anyway, and it fails non-zero when the coder lane does not answer a real completion at
-`>= 13500 MiB` per card. `warm` records that it stopped the coder lane, so a `stop` after a crash
+`>= 13500 MiB` per card. It unloads resident ollama models before the restart, because vLLM budgets
+a fraction of *free* memory: measured 2026-12-07, two ollama tags holding 10.2 GB made
+`vllm-coder` exit (1) with `Engine core initialization failed` at `gpu_memory_utilization 0.92`,
+and nothing restarted it (`restart: "no"`). `warm` records that it stopped the coder lane, so a `stop` after a crash
 knows what to bring back. The script is `scripts/lane/translate-lane.sh`; `install` copies it into
 `~/BIN`, and `TRANSLATE_LANE_DRY_RUN=1` prints the plan without touching docker.
 

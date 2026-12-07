@@ -280,11 +280,14 @@ cmd_stop() {
   acquire_lock_patiently
   quiet docker rm -f "$CONTAINER"
   if [ "$DRY_RUN" = 1 ]; then
+    printf '[dry-run] docker exec ollama ollama stop <every resident tag>\n'
     printf '[dry-run] docker start %s\n' "$CODER_CONTAINER"
     say "dry run: nothing restored"
     return 0
   fi
   if [ -f "$STATE" ] || [ "$(container_state "$CODER_CONTAINER")" = exited ]; then
+    free_ollama
+    wait_vram_idle
     say "restoring ${CODER_CONTAINER} (vLLM cold start is 2-3 min)"
     quiet docker start "$CODER_CONTAINER"
   fi
