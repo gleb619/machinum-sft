@@ -66,3 +66,25 @@ loser and the ollama lane stays the product path.
   per-chapter call counts, the audit lines and the verdict.
 - The lane is restored and answers a real completion; `mt.json` / `mt.local.json` sha256 unchanged.
 - No commit from the experiment run; the controller gates and commits.
+
+## Result
+
+Graded 2026-12-07 16:35 by the controller from the on-disk artefacts (arm run `t67llama`,
+`.mt/runs/4d37e9a9-20261207-amber-e5ko`; control `t577a2`, `.mt/runs/4d37e9a9-20261207-blue-elhg`).
+
+- chapters stage **385 936 ms** against the ollama control **1 103 245 ms** — **-65.0 %**, gate
+  `<= 882 s` passed by 4.2x. `runs/t67llama/timings.json`, exitCode 0.
+- Work identical: calls **85 = 85**, the same per-chapter pattern (20 x `calls=4`, ch12 `calls=5`);
+  `fallbackLines` **1 = 1**; `retries=` **0 = 0**.
+- Knobs identical (block=4 conc=3 terms=off cache=false temp 0, same heretic tag/weights);
+  `git diff --stat 0ec144a0..738e6764 -- packages/tools/src packages/tools/prompts
+  samples/sample2-practical` empty, so the engine is the only variable.
+- Audit arm: 21/21, parity 0, metadata 0, empty 0, foreign 0, median ratio 1.012, per-chapter
+  0.988-1.06; ch12 fog and ch18 Emeka present.
+- Both arms carry the same four untranslated English fragments in ch12 and `Put это, Оконкво` in
+  ch18 — a weights/prompt artefact, not a serving effect.
+- Restored: `gemma-llama` removed, `vllm-coder` answers a real completion, 13 750 / 13 718 MiB per
+  card, `ollama ps` empty, `mt.json`/`mt.local.json` back at `3ffd86c2` / `8f13ff4d`.
+
+Verdict: **adopted as the measured winner**. The ollama lane is refuted as the translation product
+path; the remaining question is lane ownership on the box (the coder lane wants the same cards).
