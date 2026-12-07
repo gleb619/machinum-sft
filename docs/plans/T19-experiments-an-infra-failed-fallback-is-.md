@@ -63,4 +63,17 @@ Estimated: 25m35s
   `.venv/bin/python -m pytest -q tests/test_experiments.py` and `bash scripts/guard.sh --allow-dirty`.
   The loop grades and commits; the agent does not commit.
 
+## Result
+
+- 2026-12-07 13:02 — accepted. `_signal` returns `retriable` beside `unreachable`; `tick`
+  re-queues a retriable row and counts it in `retried`; an `attempts` column bounds the loop at
+  `INFRA_ATTEMPT_LIMIT = 3`, then the row is terminal `failed` with `infra retry budget
+  exhausted`. `_pairs` filters `status IN ('queued','running')`, so a terminal `failed` fallback
+  is queued again and an active row still dedupes. Verified by the controller, not the child:
+  `.venv/bin/python -m pytest -q tests/test_experiments.py` -> 44 passed;
+  `.venv/bin/ruff check src/msft/experiments.py tests/test_experiments.py` -> All checks passed;
+  `bash scripts/heavy-run.sh bash scripts/guard.sh --allow-dirty` -> `GUARD OK` (rc=0).
+  Commit `4611012`, pushed `26f3bdc..4611012 main -> main`. One pre-existing test was renamed
+  because it encoded the old terminal-`failed` outcome that this task reverses.
+
 <!-- provenance: row=d0e7ff2a3f7d -->
