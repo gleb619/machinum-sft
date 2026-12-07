@@ -39,3 +39,10 @@ Planned: 30m
 The prompt arm cuts surviving English from **4 lines in ch12 to <= 1** across the same 21 chapters
 with parity 21/21 unchanged. If both arms keep the same four lines, the finding is "weights" and the
 row closes without a prompt change.
+
+## Done when
+
+- The surviving-English count per chapter is recorded for `runs/t67llama` and `runs/t577a2` (number
+  and denominator), and the auditor prints it as a report line.
+- The A/B result is written into this plan's Result section: either the prompt arm wins on the
+  stopping number, or both arms keep the same four lines and the row closes as "weights".
