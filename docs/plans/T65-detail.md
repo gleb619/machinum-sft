@@ -1,0 +1,1 @@
+material 2026-12-07: constrained decoding (GBNF/XGrammar) is the one format lever needing no new dependency; 12/50 held-out cases fail line_parity for machinum:4b. Measure parity gain against chrF cost.

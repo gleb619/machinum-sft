@@ -75,6 +75,15 @@ seeds:                              # `msft material seed`
   - {kind: query, site: twitter, value: "constrained decoding llm"}
   - {kind: query, site: twitter, value: "structured output json llm"}
   - {kind: note,  site: grok,    value: "Which techniques in 2026 make a small local model follow a strict output format — markdown bullet lists, a single JSON object, a term table — with the least fine-tuning?"}
+  # 2026-12-07 — sources the sweep above does not read. One question per axis that gates the
+  # two models (misc 4B, translation 12B); the answer is a note, not a link list. Chat sites
+  # drive the owner's browser, so this block stays at three asks, not a browse session.
+  - {kind: note, site: google-ai, value: "For a 4B local model in 2026, what keeps strict output format compliance high — a JSON object, markdown bullet lists, a term table — with the least fine-tuning: constrained decoding, a prompt addendum, or SFT? Give measured compliance rates and their cost."}
+  - {kind: note, site: deepseek, value: "How do you keep terminology and proper names consistent across chunked long-document translation with a 12B model, and which vLLM serving settings give the best throughput on two 16 GB GPUs in 2026? Give measured numbers."}
+  - {kind: note, site: qwen, value: "For NER and glossary extraction from Russian literary prose, what works better in 2026 — JSON-schema constrained decoding, few-shot glossary prompts, or SFT on synthetic entities? Give measured recall and tokens/s."}
+  # Search sources for the two open speed levers: decode throughput and chunk consistency.
+  - {kind: query, site: github, value: "vllm speculative decoding draft model"}
+  - {kind: query, site: github, value: "translation terminology consistency glossary"}
 
 limits:
   queries_per_run: 6
