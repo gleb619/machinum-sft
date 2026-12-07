@@ -29,15 +29,18 @@ Planned: 45m
   (`curl -s http://127.0.0.1:5013/v1/models` lists `qwen3-coder-30b-a3b`).
 - [ ] Record the incumbent baseline in the plan before touching anything: T577 `t577a2` chapters
   **1 103 245 ms** on ollama; T67 `t67llama` **385 936 ms** on `llama-server -np 5`, both 85 calls.
-- [ ] Write the switch as a host script (`~/BIN/translate-lane.sh warm|stop|status`) with `flock`,
+- [x] Write the switch as a host script (`scripts/lane/translate-lane.sh`, installed to
+  `~/BIN/translate-lane.sh` by its `install` verb) with `flock`,
   so a boot/manual/cron start cannot race a second engine onto the cards:
   `docker stop vllm-coder` -> blob-mounted `llama-server` on `:7870`
   (`-ngl 99 -np 5 -c 61440 -fa on --jinja`, alias `gemma-heretic`) -> poll `/v1/models` for the
-  alias; `stop` reverses it and waits for a real completion on `:5013`.
-- [ ] An `EXIT` trap is not enough for a killed shell: `stop` must also be runnable on its own and
+  alias; `stop` reverses it and waits for a real completion on `:5013`. Landed 2026-12-07 17:05,
+  offline tests in `tests/test_lane_scripts.py`; the book arm below still has to run.
+- [x] An `EXIT` trap is not enough for a killed shell: `stop` must also be runnable on its own and
   must be idempotent, because a dead translation run that leaves the coder lane down is the
-  expensive failure.
-- [ ] Point the doc at the lane: update `machinum-sft docs/serving-decision.md` with the two engines'
+  expensive failure. `stop` waits 30 s for a killed warm's lock, restores anyway, and exits 7 when
+  :5013 does not answer a completion at `>= 13500 MiB` per card.
+- [x] Point the doc at the lane: update `machinum-sft docs/serving-decision.md` with the two engines'
   measured walls, the switch command and the rule "one engine owns the cards at a time".
 - [ ] Prove it end to end in the window: `translate-lane.sh warm`, run the book with the T67 knobs
   (`block 4, conc 3, cache false, temp 0`), read `runs/<label>/timings.json`, then

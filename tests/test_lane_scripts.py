@@ -15,6 +15,7 @@ LANE_DIR = Path(__file__).resolve().parents[1] / "scripts" / "lane"
 CODER = LANE_DIR / "coder-lane.sh"
 INSTALL = LANE_DIR / "install.sh"
 COLDSTART = LANE_DIR / "vllm-coldstart.sh"
+TRANSLATE = LANE_DIR / "translate-lane.sh"
 
 
 def sandbox(tmp_path: Path) -> dict[str, str]:
@@ -42,7 +43,7 @@ def run(script: Path, *args: str, env: dict[str, str]) -> subprocess.CompletedPr
     )
 
 
-@pytest.mark.parametrize("script", [CODER, INSTALL, COLDSTART])
+@pytest.mark.parametrize("script", [CODER, INSTALL, COLDSTART, TRANSLATE])
 def test_scripts_parse(script: Path) -> None:
     assert subprocess.run(["bash", "-n", str(script)], capture_output=True).returncode == 0
 
@@ -113,3 +114,55 @@ def test_install_refuses_to_clobber_a_foreign_script(tmp_path: Path) -> None:
     assert proc.returncode == 2
     assert "refusing to overwrite" in proc.stderr
     assert target.read_text(encoding="utf-8").startswith("#!/bin/bash\n# the operator")
+
+
+def translate_sandbox(tmp_path: Path) -> dict[str, str]:
+    env = sandbox(tmp_path)
+    env["TRANSLATE_LANE_DRY_RUN"] = "1"
+    env["TRANSLATE_LANE_STATE_DIR"] = str(tmp_path / "state")
+    env["TRANSLATE_LANE_PORT"] = "59998"
+    env["TRANSLATE_LANE_CODER_PORT"] = "59997"
+    return env
+
+
+def test_translate_no_subcommand_prints_usage(tmp_path: Path) -> None:
+    proc = run(TRANSLATE, env=translate_sandbox(tmp_path))
+    assert proc.returncode == 2
+    assert "usage: translate-lane.sh warm" in proc.stderr
+
+
+def test_translate_dry_run_warm_touches_neither_docker_nor_the_coder_lane(tmp_path: Path) -> None:
+    env = translate_sandbox(tmp_path)
+    proc = run(TRANSLATE, "warm", env=env)
+    assert proc.returncode == 0, proc.stderr
+    assert "--name gemma-llama" in proc.stdout
+    assert ":/models/model.gguf:ro" in proc.stdout
+    assert "nothing started" in proc.stdout
+    assert not Path(env["HOME"], "docker-called").exists()
+
+
+def test_translate_dry_run_stop_names_the_coder_restore(tmp_path: Path) -> None:
+    env = translate_sandbox(tmp_path)
+    proc = run(TRANSLATE, "stop", env=env)
+    assert proc.returncode == 0, proc.stderr
+    assert "docker start vllm-coder" in proc.stdout
+    assert "nothing restored" in proc.stdout
+    assert not Path(env["HOME"], "docker-called").exists()
+
+
+def test_translate_install_refuses_to_clobber_a_foreign_script(tmp_path: Path) -> None:
+    env = translate_sandbox(tmp_path)
+    target = Path(env["HOME"], "BIN", "translate-lane.sh")
+    target.write_text("#!/bin/bash\n# the operator's own script\n", encoding="utf-8")
+    proc = run(TRANSLATE, "install", env=env)
+    assert proc.returncode == 2
+    assert "refusing to overwrite" in proc.stderr
+    assert target.read_text(encoding="utf-8").startswith("#!/bin/bash\n# the operator")
+
+
+def test_translate_install_dry_run_writes_nothing(tmp_path: Path) -> None:
+    env = translate_sandbox(tmp_path)
+    proc = run(TRANSLATE, "install", env=env)
+    assert proc.returncode == 0, proc.stderr
+    assert "BIN/translate-lane.sh" in proc.stdout
+    assert not Path(env["HOME"], "BIN", "translate-lane.sh").exists()

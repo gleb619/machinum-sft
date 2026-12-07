@@ -451,6 +451,34 @@ the parity linter. `pnpm --filter @mt/tools build` (rc 0, `ContentLossError` in 
 pipeline. Rebuild after every tools merge before quoting a book number, and check the emitted file
 for the symbol the change introduced.
 
+## The lane switch on the box (T68)
+
+One engine owns the cards. `vllm-coder` holds ~14 GiB per card on :5013 and the gemma server needs
+both cards, so the translation lane is taken and released by one script, never by hand:
+
+```bash
+~/BIN/translate-lane.sh status      # :7870, :5013, containers, per-card VRAM
+~/BIN/translate-lane.sh warm        # free ollama, stop vllm-coder, gemma on :7870, warm completion
+~/BIN/translate-lane.sh stop        # remove gemma, restore vllm-coder, completion + 13.5 GiB check
+```
+
+`stop` is the load-bearing half: it is idempotent, waits 30 s for a killed warm's lock and then
+restores anyway, and it fails non-zero when the coder lane does not answer a real completion at
+`>= 13500 MiB` per card. `warm` records that it stopped the coder lane, so a `stop` after a crash
+knows what to bring back. The script is `scripts/lane/translate-lane.sh`; `install` copies it into
+`~/BIN`, and `TRANSLATE_LANE_DRY_RUN=1` prints the plan without touching docker.
+
+Measured on the same heretic tag and the same knobs, whole 21-chapter chapters stage:
+
+| lane | wall | calls | fallbacks | audit |
+| --- | --- | --- | --- | --- |
+| ollama, `NUM_PARALLEL=5` (T577 `t577a2`) | 1 103 245 ms | 85 | 1 | 21/21, 0 leaks |
+| `llama-server -np 5 -c 61440 -fa on --jinja` (T67 `t67llama`) | 385 936 ms | 85 | 1 | 21/21, 0 leaks |
+
+That is -65.0 % on the stage with identical work, so the engine is the only variable. The book runs
+with `MT_OLLAMA_URL=http://127.0.0.1:7870/v1`, `MT_OLLAMA_MODEL=gemma-heretic`,
+`MT_LLM_REASONING_EFFORT=none`, block 4, conc 3, cache off, temp 0.
+
 ## Reopen triggers
 
 - A 4-bit (AWQ) gemma-4-12B checkpoint exists -> the vLLM TP2 arm becomes testable. bf16 refuses:
