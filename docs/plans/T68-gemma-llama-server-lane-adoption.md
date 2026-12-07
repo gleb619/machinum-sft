@@ -58,3 +58,26 @@ its wall.
 - `~/BIN/translate-lane.sh` exists, is idempotent, and its `stop` path is proven after a killed run.
 - `docs/serving-decision.md` names the translation lane, the command and the measured walls.
 - The restore check (real completion + per-card MiB) is in the tick's evidence.
+
+## Result
+
+Graded 2026-12-07 17:49 by the controller from `out/weekend/T68/RESULT.md` and
+`runs/t68lane/timings.json`.
+
+- `translate-lane.sh warm`: alias `gemma-heretic` on :7870 in **5 s**, cards 5446 / 5772 MiB.
+- Book arm `t68lane` on the rebuilt 21-chapter tree: chapters **371 772 ms** (gate <= 450 s),
+  21/21 written, rc 0. Work shape identical to T67/T577: 20 x `calls=4 fallbackLines=0` plus ch12
+  `calls=5 fallbackLines=1`, **85 calls**, retries 0.
+- Audit: 21/21, parity 0, metadata 0, empty 0, foreign 0, median ratio 1.015, per-chapter
+  0.983-1.056; ch12 fog and ch18 Emeka present.
+- Restore: the first `stop` **failed rc 5** — `ollama ps --format` is rejected by ollama 0.40.19,
+  so a peer's resident `gemma4:latest` (6358 MB) was never unloaded and `vllm-coder` stayed down.
+  Fixed in the same commit (`ollama_tags` reads the plain ps table; `stop` skips the VRAM wait when
+  the coder already serves; `install` refuses to run from the installed copy), 3 regression tests,
+  `pytest tests/test_lane_scripts.py` 21 passed. Re-proved: rc 0,
+  `restored: qwen3-coder-30b-a3b on :5013 answers 200`, 13 770 / 13 738 MiB per card.
+- Caveat: context slots exist for chapters 1-3 only (a peer `--only` run narrowed the tree), so the
+  wall ran on leaner context than T67's 386 s control while calls and fallbacks match it exactly.
+
+Verdict: **adopted** — the scripted switch reproduces the llama-server lane inside the gate, and
+the restore path now works when a foreign ollama model holds the cards.

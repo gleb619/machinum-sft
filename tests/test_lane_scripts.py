@@ -166,3 +166,43 @@ def test_translate_install_dry_run_writes_nothing(tmp_path: Path) -> None:
     assert proc.returncode == 0, proc.stderr
     assert "BIN/translate-lane.sh" in proc.stdout
     assert not Path(env["HOME"], "BIN", "translate-lane.sh").exists()
+
+
+def extract_function(script: Path, name: str) -> str:
+    lines = script.read_text(encoding="utf-8").splitlines()
+    header = f"{name}() {{"
+    start = next((i for i, line in enumerate(lines) if line.startswith(header)), None)
+    assert start is not None, f"{name} missing from {script.name}"
+    for end in range(start + 1, len(lines)):
+        if lines[end] == "}":
+            return "\n".join(lines[start : end + 1])
+    raise AssertionError(f"{name} is not closed")
+
+
+def test_ollama_tags_reads_the_plain_ps_table(tmp_path: Path) -> None:
+    header = "NAME ID SIZE PROCESSOR CONTEXT UNTIL RUNNER"
+    row = "gemma4:latest dc35e8d9c606 5.2 GB 100% GPU 32768 16 minutes from now x"
+    harness = (
+        extract_function(TRANSLATE, "ollama_tags")
+        + f'\ndocker() {{ printf "%s\\n" "{header}" "{row}"; }}\n'
+        + "ollama_tags\n"
+    )
+    proc = subprocess.run(["bash", "-c", harness], capture_output=True, text=True, timeout=30)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "gemma4:latest"
+
+
+def test_free_ollama_never_passes_format_to_ollama_ps() -> None:
+    assert "ollama ps --format" not in TRANSLATE.read_text(encoding="utf-8")
+
+
+def test_install_from_the_installed_copy_refuses_instead_of_claiming_unchanged(
+    tmp_path: Path,
+) -> None:
+    env = translate_sandbox(tmp_path)
+    installed = Path(env["HOME"], "BIN", "translate-lane.sh")
+    installed.write_text(TRANSLATE.read_text(encoding="utf-8"), encoding="utf-8")
+    installed.chmod(0o755)
+    proc = run(installed, "install", env={**env, "TRANSLATE_LANE_DRY_RUN": "0"})
+    assert proc.returncode == 2
+    assert "compares a copy with itself" in proc.stderr

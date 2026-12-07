@@ -202,10 +202,14 @@ print("/var2/ollama/models/blobs/sha256-" + model["digest"].split(":")[-1])
 PY
 }
 
+ollama_tags() { # resident model tags, read from the plain ps table: ollama 0.40 rejects --format
+  docker exec ollama ollama ps 2>/dev/null | awk 'NR > 1 && NF { print $1 }'
+}
+
 free_ollama() {
   local tags tag
   if [ "$DRY_RUN" = 1 ]; then printf '[dry-run] docker exec ollama ollama ps\n'; return 0; fi
-  tags=$(docker exec ollama ollama ps --format '{{.Name}}' 2>/dev/null) || return 0
+  tags=$(ollama_tags) || return 0
   [ -z "$tags" ] && return 0
   for tag in $tags; do
     say "unloading ollama model ${tag} (it holds VRAM this lane needs)"
@@ -223,7 +227,8 @@ wait_vram_idle() {
     i=$((i + 5))
     sleep 5
   done
-  die 5 "a card still holds ${used} MB after the coder lane stopped; free it and rerun warm"
+  die 5 "a card still holds ${used} MB after the coder lane stopped;" \
+    "free it (docker exec ollama ollama stop <tag>) and run '$PROG stop' again"
 }
 
 cmd_warm() {
@@ -285,11 +290,13 @@ cmd_stop() {
     say "dry run: nothing restored"
     return 0
   fi
-  if [ -f "$STATE" ] || [ "$(container_state "$CODER_CONTAINER")" = exited ]; then
-    free_ollama
-    wait_vram_idle
-    say "restoring ${CODER_CONTAINER} (vLLM cold start is 2-3 min)"
-    quiet docker start "$CODER_CONTAINER"
+  if ! serving "$CODER_PORT" "$CODER_MODEL"; then
+    if [ -f "$STATE" ] || [ "$(container_state "$CODER_CONTAINER")" = exited ]; then
+      free_ollama
+      wait_vram_idle
+      say "restoring ${CODER_CONTAINER} (vLLM cold start is 2-3 min)"
+      quiet docker start "$CODER_CONTAINER"
+    fi
   fi
   while [ "$i" -lt "$CODER_WAIT" ]; do
     serving "$CODER_PORT" "$CODER_MODEL" && break
@@ -330,6 +337,10 @@ cmd_install() {
   src=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/${PROG}
   [ -f "$src" ] || die 2 "cannot find my own file at $src; run install from scripts/lane/"
   dst=$BIN/${PROG}
+  if [ "$src" = "$dst" ]; then
+    die 2 "install compares a copy with itself when run from $dst;" \
+      "run <repo>/scripts/lane/${PROG} install instead"
+  fi
   if [ -e "$dst" ] && ! grep -qF "$MARK" "$dst" 2>/dev/null; then
     die 2 "refusing to overwrite $dst: not created by this installer; move it aside first"
   fi
