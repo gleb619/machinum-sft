@@ -55,4 +55,12 @@ Estimated: 25m35s
   bare `Planned:` duration in `## Time`.
 - **Out of scope:** the `skipped`/`refused` paths, the arena judge, git mutations (the
   operator commits).
+
+## Dispatch
+
+- 2026-12-07 12:23 — implementation dispatched to ds-code (`teal-gentle-sombrero-z8m4f`), scope
+  `src/msft/experiments.py`, `tests/test_experiments.py`, `docs/experiments-queue.md`; verified by
+  `.venv/bin/python -m pytest -q tests/test_experiments.py` and `bash scripts/guard.sh --allow-dirty`.
+  The loop grades and commits; the agent does not commit.
+
 <!-- provenance: row=d0e7ff2a3f7d -->
