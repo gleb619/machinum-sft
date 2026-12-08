@@ -666,6 +666,66 @@ def test_a_record_overlapping_a_case_prompt_on_either_side_is_excluded(tmp_path:
     assert remaining == {"an unrelated paragraph about the fog and the pier"}
 
 
+def test_context_marker_drops_every_count_over_a_held_out_chapter(tmp_path: Path) -> None:
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    write_jsonl(
+        corpus / "book1-summaries-v1.jsonl",
+        [
+            row_for("# Chapter 4: The Pier\nExactly 6 bullets about the pier.", "book1#p1"),
+            row_for("# Chapter 4: The Pier\nExactly 10 bullets about the pier.", "book1#p2"),
+            row_for("# Chapter 45: The Rope\nExactly 6 bullets about the rope.", "book1#p3"),
+            row_for("# Chapter 5: The Fog\nExactly 6 bullets about the fog.", "book1#p4"),
+        ],
+    )
+
+    cfg = cfg_for(tmp_path, corpus, val_ratio=0.0, exclude_context_markers=["# Chapter 4:"])
+    stats = build_dataset(cfg, execute=True)
+
+    assert stats.dropped == {"excluded_context": 2}
+    remaining = users_of(read_jsonl(cfg.dataset_path / "train.jsonl"))
+    assert remaining == {
+        "# Chapter 45: The Rope\nExactly 6 bullets about the rope.",
+        "# Chapter 5: The Fog\nExactly 6 bullets about the fog.",
+    }
+
+
+def test_context_marker_and_exclude_cases_report_their_own_counters(tmp_path: Path) -> None:
+    corpus = tmp_path / "corpus"
+    cases = tmp_path / "cases"
+    corpus.mkdir()
+    cases.mkdir()
+    write_jsonl(
+        corpus / "book1-summaries-v1.jsonl",
+        [
+            row_for("# Chapter 4: The Pier\nExactly 10 bullets about the pier.", "book1#p1"),
+            row_for("a ruler case the model must never train on", "book1#p2"),
+            row_for("# Chapter 6: The Light\nExactly 6 bullets about the light.", "book1#p3"),
+        ],
+    )
+    write_jsonl(cases / "summarize.jsonl", [{"user": "a ruler case the model must never train on"}])
+
+    cfg = cfg_for(
+        tmp_path,
+        corpus,
+        val_ratio=0.0,
+        exclude_cases=str(cases),
+        exclude_context_markers=["# Chapter 4:"],
+    )
+    stats = build_dataset(cfg, execute=True)
+
+    assert stats.dropped == {"excluded_case": 1, "excluded_context": 1}
+    remaining = users_of(read_jsonl(cfg.dataset_path / "train.jsonl"))
+    assert remaining == {"# Chapter 6: The Light\nExactly 6 bullets about the light."}
+
+
+def test_blank_context_marker_is_rejected() -> None:
+    from msft.config import validate_config
+
+    with pytest.raises(MsftError, match="exclude_context_markers"):
+        validate_config(cfg_for(Path("/tmp"), exclude_context_markers=["# Chapter 4:", "   "]))
+
+
 def test_unset_exclusion_preserves_the_digest_split(tmp_path: Path) -> None:
     corpus = tmp_path / "corpus"
     corpus.mkdir()

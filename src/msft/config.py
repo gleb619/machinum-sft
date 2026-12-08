@@ -82,6 +82,9 @@ class DataCfg:
     # A file or directory of evaluation cases: any training record whose user turn
     # equals a case's user (or prompt) text is dropped before the split.
     exclude_cases: str | None = None
+    # Strings whose presence in a user turn drops the record whatever count the prompt asks
+    # for; `exclude_cases` keys on the whole turn, so the same passage at another count trains.
+    exclude_context_markers: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -345,6 +348,8 @@ def validate_config(cfg: RunConfig) -> list[str]:
         raise MsftError("data.agentic_max_repeat_ratio must be between 0 and 1")
     if cfg.data.exclude_cases is not None and not cfg.data.exclude_cases.strip():
         raise MsftError("data.exclude_cases must name a file or directory")
+    if any(not marker.strip() for marker in cfg.data.exclude_context_markers):
+        raise MsftError("data.exclude_context_markers entries must be non-empty")
     if cfg.train.max_seq_length < 256:
         raise MsftError("train.max_seq_length below 256 is not useful for chapters")
     if cfg.train.packing:

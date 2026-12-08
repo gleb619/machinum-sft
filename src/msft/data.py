@@ -495,6 +495,13 @@ def _first_user_text(messages: list[dict]) -> str:
     return next((m["content"] for m in messages if m["role"] == "user"), "")
 
 
+def _is_marked(text: str, markers: tuple[str, ...]) -> bool:
+    """True when a record's prompt carries one of the held-out context markers."""
+    if not markers or not text:
+        return False
+    return any(marker in text for marker in markers)
+
+
 def _protocol(record: dict, origin: Path) -> str:
     """Protocol label for a record: the corpus file it came from.
 
@@ -546,6 +553,7 @@ def build_dataset(cfg: RunConfig, *, execute: bool = False) -> DataStats:
         if not cases.is_absolute():
             cases = Path(cfg.base_dir) / cases
         excluded = _exclusion_texts(cases)
+    markers = tuple(marker for marker in data.exclude_context_markers if marker.strip())
 
     dropped: dict[str, int] = {}
     kept: list[tuple[str, dict, int, Path]] = []
@@ -561,6 +569,9 @@ def build_dataset(cfg: RunConfig, *, execute: bool = False) -> DataStats:
             continue
         if _is_excluded(_first_user_text(record["messages"]), excluded):
             _bump(dropped, "excluded_case")
+            continue
+        if _is_marked(_first_user_text(record["messages"]), markers):
+            _bump(dropped, "excluded_context")
             continue
         efficiency = _efficiency_of(raw)
         if efficiency is not None:
