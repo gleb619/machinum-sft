@@ -30,6 +30,21 @@ Planned: 1h
 - [ ] Grade on the excluded cases only: `item_count` per case, plus heldout-50 `terms_block` to prove
       the typofix protocol does not regress while summarize is repaired.
 
+## Result (2026-12-08 16:10, 0 GPU)
+
+Refuted before any arm was trained; evidence in `out/T587/SHARES.md`.
+
+- Defect reproduces from the recorded replies: `msft eval --predictions
+  out/w7/eval/w9-tf92/summarize/probe-predictions.jsonl --json` → `item_count 0.6667`, exactly
+  `w4-summarize-val-1` (12 notes) and `w4-summarize-val-4` (14).
+- The slice is **not** thin: 126 of 126 summarize rows carry `exactly 10`, requested-N is `{10: 126}`,
+  and 126/126 replies hold exactly 10 bullets — 34,956 supervised tokens, 16.6 % of the arm. Step 3
+  ("if the slice is thin, add rows") does not fire.
+- The premise has no monotone in weight: `item_count` is 5/6 at tf46 (v7), 6/6 at tf46+exclusion
+  (v8), 5/6 at tf134 (w6) and 4/6 at tf92 (this arm). The one same-exclusion pair (v8 → tf92) is a
+  two-case move on six cases.
+- Verdict: the ruler cannot grade this gate. Widening it is T589; no summarize arm is queued.
+
 ## Done when
 
 `item_count` is 6/6 on `out/weekend/W4/cases/summarize.jsonl` with `terms_block` still >= 46/50 on
