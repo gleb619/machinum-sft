@@ -1,0 +1,66 @@
+# W7 — the 4B misc arm on a weight-balanced five-protocol corpus.
+#
+# Spec: `docs/plans/T581-misc-4b-v7-terms.md`. Two variables against `machinum:4b-w6-misc`,
+# both measured before the run (out/agent-reports/A-truncation, out/agent-reports/B-corpus):
+# the corpus is `data/slices/w7/v7` (433 rows: summaries x6, ner x2, proofread x3, typofix 46 of
+# 134, plus the 138 v3 translate pairs), not the 203-record W4 union.
+# `dedupe: false` is required: the corpus balances by repetition, and the digest dedupe would
+# collapse it back to 203. `val_ratio` is only what makes the generated script run at all — it
+# hard-fails on an empty validation split (`train.py:441`) — and because the corpus repeats rows,
+# val shares text with train: the external rulers (the 24-case misc set and heldout-50) decide,
+# never eval_loss.
+base_dir: ".."
+name: machinum-4b-w7
+
+model:
+  id: Qwen/Qwen3.5-4B
+  revision: null
+  load_in_4bit: false
+  dtype: bfloat16
+
+lora:
+  r: 32
+  alpha: 16
+  dropout: 0.0
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+    - up_proj
+    - down_proj
+  modules_to_save: []
+  use_rslora: false
+
+train:
+  max_seq_length: 4096
+  per_device_batch: 1
+  grad_accum: 8
+  lr: 5.0e-5
+  epochs: 3.0
+  warmup_steps: 8
+  weight_decay: 0.05
+  max_grad_norm: 1.0
+  scheduler: cosine
+  optim: adamw_8bit
+  seed: 42
+  packing: false
+  completion_only_loss: true
+  save_steps: 20
+  eval_steps: 20
+
+data:
+  input: data/slices/w7/v7
+  val_ratio: 0.01
+  dedupe: false
+  min_chars: 40
+  max_chars: 8000
+  max_tokens: null
+
+quantize:
+  method: q4_k_s
+  imatrix: false
+  output: out/w7/model-machinum-4b-w7.gguf
+
+output_dir: out/w7
