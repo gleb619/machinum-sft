@@ -44,4 +44,25 @@ queued until the wider set is the ruler.
 ollama tags, so `docker exec ollama ollama ps` must be empty of a bench load before and after.
 Never invent prose. Never grade on a training row.
 
+## Result
+
+Audit only, 0 GPU, no case file built — **the premise is refuted: book2 holds no uncovered prose.**
+
+- `.venv/bin/python` over `data/slices/w7/v7/summaries.jsonl`: 126 rows, **21 distinct windows**,
+  6 repeats each, one N (`{10: 126}`); **36 rows are byte-identical** to the six ruler user turns,
+  not merely the same context.
+- The 21 windows are **chapters 1–21 verbatim**: every window appears in its
+  `chapters/prepared/chapterN.md` (21/21 `in_file True`), covering 92,314 chars against 92,314
+  chars of prepared prose → **uncovered prose in book2: 0 chars**, so step 1 can list no passage.
+- `data/v2/book1-parallel-v2.jsonl` is the only other English prose: 45,309 user chars over 138
+  rows, but **55 distinct lines / 9,161 distinct chars** — at most two 4–6k passages, and a second
+  book rather than chapter-shape prose.
+- So no >= 20-case held-out ruler can be built from any corpus on disk. Nothing was graded on it;
+  the 6-case numbers stand as v8 6/6 and w9-tf92 4/6 (T587), which is why the spread was noise.
+- Filed **T592** for the achievable fix: hold out chapters 4, 8, 12, 16, 19, 21 from every slice,
+  then grade `item_count` at N in {6, 10, 15}. `data.exclude_cases` cannot do it — it keys on the
+  whole user turn, so a different-N case over the same prose still trains at N=10.
+
+T590 closes `Done` with the refutation; T589 stays `Blocked By: T592`.
+
 <!-- provenance: manual campaign 2026-12-08 -->
