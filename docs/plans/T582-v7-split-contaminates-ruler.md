@@ -13,7 +13,10 @@ repetition) and `val_ratio: 0.01` (required — the generated script hard-fails 
 - **The val split is pure translate**: `out/w7/dataset/val.jsonl` holds 46 rows, all 46 carrying a
   `<terms>` block; summaries, ner, proofread and typofix contribute 0. So
   `load_best_model_at_end` (which keys on `eval_loss`) selects the checkpoint on the translate
-  protocol alone and the four misc protocols get no vote.
+  protocol alone and the four misc protocols get no vote. Measured cause (independent recount,
+  `out/agent-reports/E-recount/`): the split keys on the **source digest**, and the whole of
+  `book1/chapter-5` — 46 translate paragraphs, a third of that protocol — hashed to one side, so
+  `val_ratio: 0.01` produced 46 rows = 10.6 % of the corpus. Val is one chapter, not a sample.
 - **The misc ruler is memorisation material**: 23 of the 24 cases in `out/weekend/W4/cases/*.jsonl`
   share text with a v7 train row (summarize 6/6, ner 6/6, proofread 6/6, typofix 5/6, measured by
   containment against `out/w7/dataset/train.jsonl`). The W4 split had held 10 of them out of W6's
