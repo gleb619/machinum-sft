@@ -6,7 +6,7 @@ such records.  Agentic exports from pi add content-block arrays (text plus ``too
 ``toolResult`` turns and a record-level ``tools`` array; those are normalised to the
 OpenAI-ish shape a chat template expects.  Everything here is deterministic: records are
 ordered by a SHA-256 digest of their normalised messages and split by the digest of their
-passage key, never by ``random``.
+passage key, with at least one component per protocol in val, never by ``random``.
 """
 
 from __future__ import annotations
@@ -99,11 +99,16 @@ def _read_json_array(path: Path) -> Iterator[dict]:
 
 def iter_records(path: Path) -> Iterator[dict]:
     """Yield raw record dicts from one .jsonl/.json file or a directory tree, sorted by path."""
+    for _, raw in iter_records_with_origin(path):
+        yield raw
+
+
+def iter_records_with_origin(path: Path) -> Iterator[tuple[Path, dict]]:
+    """Yield ``(file, record)`` pairs so a caller can name the file a record came from."""
     for file in _input_files(Path(path)):
-        if file.suffix.lower() == ".json":
-            yield from _read_json_array(file)
-        else:
-            yield from _read_jsonl(file)
+        reader = _read_json_array if file.suffix.lower() == ".json" else _read_jsonl
+        for raw in reader(file):
+            yield file, raw
 
 
 # ---------------------------------------------------------------------- normalising
@@ -450,6 +455,56 @@ def _bump(counter: dict[str, int], reason: str) -> None:
     counter[reason] = counter.get(reason, 0) + 1
 
 
+def _collapse(text: str) -> str:
+    """One space between words, no leading or trailing space."""
+    return " ".join(text.split())
+
+
+def _exclusion_texts(path: Path) -> frozenset[str]:
+    """Every case's user turn text in an exclusion file or directory.
+
+    A case carries its prompt as ``user`` or, in the weekend ruler, as ``prompt``.
+    """
+    if not path.exists():
+        raise MsftError(f"data.exclude_cases not found: {path}")
+    texts: set[str] = set()
+    for _, raw in iter_records_with_origin(path):
+        for key in ("user", "prompt"):
+            value = raw.get(key)
+            if isinstance(value, str) and value.strip():
+                texts.add(_collapse(value))
+    return frozenset(texts)
+
+
+def _is_excluded(text: str, excluded: frozenset[str]) -> bool:
+    """True when a record's prompt equals a case prompt or overlaps one either way.
+
+    Equality alone misses the neighbour windows: a held-out paragraph survives inside a
+    longer training record that contains it, or around it. Over-drop is the safe side here.
+    """
+    if not excluded or not text:
+        return False
+    collapsed = _collapse(text)
+    return any(
+        collapsed == case or case in collapsed or collapsed in case for case in excluded
+    )
+
+
+def _first_user_text(messages: list[dict]) -> str:
+    """The text of the first user turn, or an empty string when there is none."""
+    return next((m["content"] for m in messages if m["role"] == "user"), "")
+
+
+def _protocol(record: dict, origin: Path) -> str:
+    """Protocol label for a record: the corpus file it came from.
+
+    The file names the protocol (`book1-parallel-v3`, `book1-typofix-v1`, ...). The record's
+    `source` must not be used: a translate source carries the chapter (`chapter-5.en.md`) and
+    grouping on it would make every chapter its own protocol.
+    """
+    return origin.stem
+
+
 def _target(messages: list[dict]) -> dict:
     """The turn the trainer learns: the last assistant message of a validated record."""
     return next(m for m in reversed(messages) if m["role"] == "assistant")
@@ -485,17 +540,27 @@ def build_dataset(cfg: RunConfig, *, execute: bool = False) -> DataStats:
     if not root.is_absolute():
         root = Path(cfg.base_dir) / root
 
+    excluded: frozenset[str] = frozenset()
+    if data.exclude_cases:
+        cases = Path(data.exclude_cases)
+        if not cases.is_absolute():
+            cases = Path(cfg.base_dir) / cases
+        excluded = _exclusion_texts(cases)
+
     dropped: dict[str, int] = {}
-    kept: list[tuple[str, dict, int]] = []
+    kept: list[tuple[str, dict, int, Path]] = []
     measured: dict[str, dict] = {}
     seen: set[str] = set()
     records_in = 0
 
-    for raw in iter_records(root):
+    for origin, raw in iter_records_with_origin(root):
         records_in += 1
         record, reason = _normalize(raw)
         if record is None:
             _bump(dropped, reason or "invalid")
+            continue
+        if _is_excluded(_first_user_text(record["messages"]), excluded):
+            _bump(dropped, "excluded_case")
             continue
         efficiency = _efficiency_of(raw)
         if efficiency is not None:
@@ -533,7 +598,7 @@ def build_dataset(cfg: RunConfig, *, execute: bool = False) -> DataStats:
             _bump(dropped, "duplicate")
             continue
         seen.add(digest)
-        kept.append((digest, record, _payload_chars(target)))
+        kept.append((digest, record, _payload_chars(target), origin))
         if efficiency is not None:
             # One session can contribute many records; key by session, not by record,
             # or a 40-turn session is counted forty times in the spend summary.
@@ -551,20 +616,53 @@ def build_dataset(cfg: RunConfig, *, execute: bool = False) -> DataStats:
         )
     )
 
-    keys = _passage_keys([record["source"] for _, record, _ in kept])
+    keys = _passage_keys([record["source"] for _, record, _, _ in kept])
     groups = len({key for key in keys if key is not None})
     groups += sum(1 for key in keys if key is None)
+
+    component_digests: dict[str, str] = {}
+    component_protocols: dict[str, str] = {}
+    record_components: list[str] = []
+    for (_digest_value, record, _chars, origin), key in zip(kept, keys, strict=True):
+        component = key if key is not None else f"record:{_digest_value}"
+        component_digests.setdefault(
+            component, _key_digest(key) if key is not None else _digest_value
+        )
+        component_protocols.setdefault(component, _protocol(record, origin))
+        record_components.append(component)
+
+    val_components = {
+        component
+        for component, component_digest in component_digests.items()
+        if _in_val(component_digest, data.val_ratio)
+    }
+    if data.val_ratio > 0.0:
+        by_protocol: dict[str, list[str]] = {}
+        for component, protocol in component_protocols.items():
+            by_protocol.setdefault(protocol, []).append(component)
+        for protocol_components in by_protocol.values():
+            if len(protocol_components) < 2:
+                continue
+            if any(component in val_components for component in protocol_components):
+                continue
+            val_components.add(
+                min(
+                    protocol_components,
+                    key=lambda component: (component_digests[component], component),
+                )
+            )
 
     train: list[dict] = []
     val: list[dict] = []
     chars = 0
     sources: dict[str, int] = {}
-    for (digest, record, answer_chars), key in zip(kept, keys, strict=True):
+    for (_digest_value, record, answer_chars, _origin), component in zip(
+        kept, record_components, strict=True
+    ):
         chars += answer_chars
         name = record["source"] or "unknown"
         sources[name] = sources.get(name, 0) + 1
-        split_digest = digest if key is None else _key_digest(key)
-        (val if _in_val(split_digest, data.val_ratio) else train).append(record)
+        (val if component in val_components else train).append(record)
 
     if data.val_ratio > 0.0 and not val and train:
         # Warning, not error: a tiny or one-passage corpus legitimately cannot fill val, and

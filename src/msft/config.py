@@ -79,6 +79,9 @@ class DataCfg:
     # the behaviour the next adapter is supposed to remove. Unmeasured records pass.
     agentic_require_clean_end: bool = False
     agentic_max_repeat_ratio: float | None = None
+    # A file or directory of evaluation cases: any training record whose user turn
+    # equals a case's user (or prompt) text is dropped before the split.
+    exclude_cases: str | None = None
 
 
 @dataclass
@@ -340,6 +343,8 @@ def validate_config(cfg: RunConfig) -> list[str]:
         0.0 <= cfg.data.agentic_max_repeat_ratio <= 1.0
     ):
         raise MsftError("data.agentic_max_repeat_ratio must be between 0 and 1")
+    if cfg.data.exclude_cases is not None and not cfg.data.exclude_cases.strip():
+        raise MsftError("data.exclude_cases must name a file or directory")
     if cfg.train.max_seq_length < 256:
         raise MsftError("train.max_seq_length below 256 is not useful for chapters")
     if cfg.train.packing:

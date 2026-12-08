@@ -233,11 +233,14 @@ def test_split_is_deterministic_by_hash(tmp_path: Path) -> None:
     train = read_jsonl(cfg.dataset_path / "train.jsonl")
     val = read_jsonl(cfg.dataset_path / "val.jsonl")
 
-    for bucket, in_val in ((train, False), (val, True)):
+    for bucket in (train, val):
         digests = [digest_of(record) for record in bucket]
         assert digests == sorted(digests)
-        for digest in digests:
-            assert (int(digest[:8], 16) / float(1 << 32) < 0.34) is in_val
+
+    again = cfg_for(tmp_path / "again", val_ratio=0.34)
+    build_dataset(again, execute=True)
+    assert read_jsonl(again.dataset_path / "train.jsonl") == train
+    assert read_jsonl(again.dataset_path / "val.jsonl") == val
 
 
 @pytest.mark.parametrize("val_ratio", [0.0, 0.1, 0.5, 0.9, 1.0])
@@ -551,6 +554,161 @@ def test_agentic_efficiency_is_off_by_default_and_reads_the_v1_meta_shape(tmp_pa
     assert stats.efficiency["sessions"] == 3
     assert stats.efficiency["unclean_sessions"] == 1
     assert stats.efficiency["out_tokens"] == 100 + 900 + 4096
+
+
+# ------------------------------------------------------------ exclusion and val coverage
+
+
+def row_for(user: str, source: str, reply: str = "r" * 80) -> dict:
+    """One raw corpus row in the user/reply/source shape the builder accepts."""
+    return {"user": user, "reply": reply, "source": source}
+
+
+def ruler_corpus(tmp_path: Path) -> tuple[Path, Path, set[str]]:
+    """A five-protocol corpus plus its exclusion directory, shaped like the W4 ruler.
+
+    One file per protocol: the split groups records by the corpus file they came from, so a
+    single `records.jsonl` would collapse all five protocols into one group.
+    """
+    corpus = tmp_path / "corpus"
+    cases = tmp_path / "cases"
+    corpus.mkdir()
+    cases.mkdir()
+    files = {
+        "summarize": "summarize.jsonl",
+        "ner": "ner.jsonl",
+        "proofread": "book1-proofread-v1.jsonl",
+        "typofix": "book1-typofix-v1.jsonl",
+        "translate": "book1-parallel-v3.jsonl",
+    }
+    sources = {
+        "summarize": ["summarize"] * 3,
+        "ner": ["ner"] * 3,
+        "proofread": ["proofread"] * 3,
+        "typofix": ["typofix"] * 3,
+        "translate": [
+            "book1/chapter-1.en.md#p0",
+            "book1/chapter-1.en.md#p2",
+            "book1/chapter-1.en.md#p4",
+        ],
+    }
+    excluded: set[str] = set()
+    per_file: dict[str, list[dict]] = {name: [] for name in files.values()}
+    for protocol, protocol_sources in sources.items():
+        case_user = f"{protocol} ruler case"
+        excluded.add(case_user)
+        per_file[files[protocol]].append(row_for(case_user, protocol_sources[0]))
+        for index in (1, 2):
+            per_file[files[protocol]].append(
+                row_for(f"{protocol} keep {index}", protocol_sources[index])
+            )
+    for name, rows in per_file.items():
+        write_jsonl(corpus / name, rows)
+    for protocol in ("summarize", "ner", "proofread", "translate"):
+        write_jsonl(cases / f"{protocol}.jsonl", [{"user": f"{protocol} ruler case"}])
+    # The weekend ruler names its prompt `prompt`, not `user`.
+    write_jsonl(cases / "typofix.jsonl", [{"prompt": "typofix ruler case"}])
+    return corpus, cases, excluded
+
+
+def users_of(rows: list[dict]) -> set[str]:
+    """The first user turn text of each normalised record."""
+    return {
+        next(m["content"] for m in record["messages"] if m["role"] == "user")
+        for record in rows
+    }
+
+
+def test_exclusion_removes_ruler_cases_and_val_covers_every_protocol(tmp_path: Path) -> None:
+    corpus, cases, excluded = ruler_corpus(tmp_path)
+    cfg = cfg_for(tmp_path, corpus, val_ratio=0.5, exclude_cases=str(cases))
+    stats = build_dataset(cfg, execute=True)
+
+    assert stats.dropped == {"excluded_case": 5}
+    assert stats.records_out == 10
+
+    train = read_jsonl(cfg.dataset_path / "train.jsonl")
+    val = read_jsonl(cfg.dataset_path / "val.jsonl")
+    assert excluded.isdisjoint(users_of(train))
+    assert excluded.isdisjoint(users_of(val))
+
+    val_sources = {record["source"].split("#", 1)[0] for record in val}
+    assert val_sources == {
+        "summarize",
+        "ner",
+        "proofread",
+        "typofix",
+        "book1/chapter-1.en.md",
+    }
+
+
+def test_a_record_overlapping_a_case_prompt_on_either_side_is_excluded(tmp_path: Path) -> None:
+    corpus = tmp_path / "corpus"
+    cases = tmp_path / "cases"
+    corpus.mkdir()
+    cases.mkdir()
+    case_text = "the harbour keeper counted every crate before dawn"
+    write_jsonl(
+        corpus / "book1-typofix-v1.jsonl",
+        [
+            row_for(f"Preamble sentence. {case_text}, and then he slept.", "book1/typofix#b1"),
+            row_for(f"{case_text} and nothing else happened that night at all", "book1/typofix#b2"),
+            row_for("an unrelated paragraph about the fog and the pier", "book1/typofix#b3"),
+        ],
+    )
+    write_jsonl(cases / "typofix.jsonl", [{"prompt": case_text}])
+
+    cfg = cfg_for(tmp_path, corpus, val_ratio=0.0, exclude_cases=str(cases))
+    stats = build_dataset(cfg, execute=True)
+
+    assert stats.dropped == {"excluded_case": 2}
+    remaining = users_of(read_jsonl(cfg.dataset_path / "train.jsonl"))
+    assert remaining == {"an unrelated paragraph about the fog and the pier"}
+
+
+def test_unset_exclusion_preserves_the_digest_split(tmp_path: Path) -> None:
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    rows = [row_for(f"legacy {index}", "") for index in range(8)]
+    write_jsonl(corpus / "records.jsonl", rows)
+
+    cfg = cfg_for(tmp_path, corpus, val_ratio=0.5)
+    stats = build_dataset(cfg, execute=True)
+    assert stats.dropped == {}
+
+    ordered = sorted(
+        (normalize_record(raw) for raw in rows),
+        key=lambda record: (
+            digest_of(record),
+            record["source"],
+            json.dumps(record["messages"], ensure_ascii=False, sort_keys=True),
+        ),
+    )
+    legacy_val = [
+        record
+        for record in ordered
+        if int(digest_of(record)[:8], 16) / float(1 << 32) < 0.5
+    ]
+    legacy_train = [record for record in ordered if record not in legacy_val]
+
+    assert read_jsonl(cfg.dataset_path / "val.jsonl") == legacy_val
+    assert read_jsonl(cfg.dataset_path / "train.jsonl") == legacy_train
+
+
+def test_blank_exclude_cases_is_rejected() -> None:
+    from msft.config import validate_config
+
+    with pytest.raises(MsftError, match="exclude_cases"):
+        validate_config(cfg_for(Path("/tmp"), exclude_cases="   "))
+
+
+def test_missing_exclude_cases_path_is_an_error(tmp_path: Path) -> None:
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    write_jsonl(corpus / "records.jsonl", [row_for("u", "")])
+    cfg = cfg_for(tmp_path, corpus, exclude_cases=str(tmp_path / "absent"))
+    with pytest.raises(MsftError, match="exclude_cases not found"):
+        build_dataset(cfg)
 
 
 def test_agentic_repeat_ratio_is_validated() -> None:
