@@ -34,4 +34,23 @@ Estimated: -
 One arm shows typofix line_parity back to 6/6 on the excluded cases and translate terms_block at
 least 46/50 on heldout-50, with the supervised share table beside both numbers. If no arm does,
 report the trade-off as a measured frontier and close the row with it.
+
+## Result
+
+CPU half graded 2026-12-08 12:52 (`3696f41`), reproduced by the loop, not taken from the agent's
+report:
+
+- Three arms on disk, record counts from `wc -l` over the five JSONL: `v7-tf46` 433, `v7-tf92` 479,
+  `v7-tf134` 521 — matches `out/weekend/T583/SHARES.md` (176,067 / 210,517 / 242,587 supervised
+  tokens, typofix share 20.5 / 33.5 / 42.3 %).
+- Default byte-identity reproduced: `.venv/bin/python scripts/build_corpus_w7.py --out /tmp/tfdef`
+  then `sha256sum` over both dirs — 5/5 digests equal the committed `data/slices/w7/v7`.
+- `pytest tests/test_build_corpus_w7.py -q` 1 passed; `ruff check` clean; `GUARD OK` twice (dirty and
+  clean `3696f41`).
+- Three configs plan with rc 0 and `class "fits"` (6.4 GB estimate, `base_dir: ".."`).
+
+Not yet met: the stopping number. No arm has been trained, so typofix `line_parity` and translate
+`terms_block` are unmeasured. Next: train `tf92` (the bisection point between the failing 46 and the
+known-passing 134) in the 13:00 window.
+
 <!-- provenance: manual campaign 2026-12-08 -->
