@@ -49,8 +49,26 @@ report:
   clean `3696f41`).
 - Three configs plan with rc 0 and `class "fits"` (6.4 GB estimate, `base_dir: ".."`).
 
-Not yet met: the stopping number. No arm has been trained, so typofix `line_parity` and translate
-`terms_block` are unmeasured. Next: train `tf92` (the bisection point between the failing 46 and the
-known-passing 134) in the 13:00 window.
+GPU half graded 2026-12-08 15:12 by the loop, not taken from the agent's report. Artifact
+`machinum:4b-w9-tf92` (tag id `956588817317`, 2 635 700 992 B, 4.8535 BPW), probed with
+`bash out/w7/probe_only.sh machinum:4b-w9-tf92 w9-tf92` against the HEAD product prompt, 74
+responses, all `100% GPU`:
+
+| ruler | w9-tf92 | v8 | v7 | w6 |
+| --- | --- | --- | --- | --- |
+| typofix `line_parity` (excluded cases) | **6/6** | 6/6 | 5/6 | 6/6 |
+| heldout-50 `terms_block` | **50/50** | 49/50 | 48/50 | 43/50 |
+| heldout-50 `line_parity` | 45/50 | 44/50 | 48/50 | 45/50 |
+| heldout-50 `schema_validity` | 45/50 | 43/50 | 46/50 | 39/50 |
+| heldout-50 `no_chatter` | 50/50 | 50/50 | 50/50 | 50/50 |
+| misc ruler (24 excluded cases) | 22/24 | 24/24 | 22/24 | 23/24 |
+
+Supervised typofix share at this arm: **33.5 %** (479 records, 210,517 supervised tokens).
+
+Both lines of the stopping number are met, so the typofix floor sits at **92 of 134**, not 46. The
+cost is `summarize item_count` 4/6: `w4-summarize-val-1` wrote 12 notes for "exactly 10" and
+`w4-summarize-val-4` 14 — the over-run v7 showed is back at tf92 and it drops the misc ruler from
+v8's 24/24. The 5 heldout-50 failures are the same book2 dialogue-merge ids v8 fails
+(`c1-2`, `c8-2`, `c12-1`, `c12-2`, `c18-1`), so no new defect class.
 
 <!-- provenance: manual campaign 2026-12-08 -->
