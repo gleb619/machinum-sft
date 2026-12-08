@@ -81,6 +81,19 @@ def test_non_positive_or_out_of_range_numbers_are_rejected(
         load_config(write(tmp_path, MINIMAL + snippet))
 
 
+def test_val_ratio_zero_loads(tmp_path: Path) -> None:
+    path = write(tmp_path, MINIMAL + "data:\n  val_ratio: 0.0\n")
+    cfg = load_config(path)
+    assert cfg.data.val_ratio == 0.0
+
+
+@pytest.mark.parametrize("value", ["-0.1", "0.5", "1.5"])
+def test_val_ratio_outside_the_range_is_rejected(tmp_path: Path, value: str) -> None:
+    path = write(tmp_path, MINIMAL + f"data:\n  val_ratio: {value}\n")
+    with pytest.raises(MsftError, match="val_ratio must be between 0 and 0.5"):
+        load_config(path)
+
+
 def test_unknown_dtype_is_rejected(tmp_path: Path) -> None:
     path = write(tmp_path, MINIMAL.replace("  id: org/tiny\n", "  id: org/tiny\n  dtype: int8\n"))
     with pytest.raises(MsftError, match="dtype"):

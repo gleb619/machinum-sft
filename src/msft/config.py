@@ -372,7 +372,7 @@ def validate_config(cfg: RunConfig) -> list[str]:
             f"'{cfg.name}'; two configs writing the same GGUF is how a 0.8B model once "
             "shipped as model-4b.gguf"
         )
-    if not 0.0 < cfg.data.val_ratio < 0.5:
+    if not 0.0 <= cfg.data.val_ratio < 0.5:
         raise MsftError("data.val_ratio must be between 0 and 0.5")
     if cfg.train.per_device_batch * cfg.train.grad_accum < 8:
         warnings.append(
