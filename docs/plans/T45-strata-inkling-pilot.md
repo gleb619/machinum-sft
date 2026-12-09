@@ -19,7 +19,7 @@ Not started on 2026-11-30 because the box was busy: the `qwen-coder` lane holds 
 
 ## Time
 
-Planned: 2h
+Planned: 3h
 Estimated: -
 
 ## Steps
@@ -45,6 +45,20 @@ Estimated: -
       `cf7dbb08560dfd99544af0cdbab2915406fc571f516b19aff0fe113b9458d387`) into the pack's folder,
       restart, and re-run the same prompts. Record acceptance (`draft_n` / accepted, mean accepted
       length) — an arm under ~60 % acceptance cannot pay for the verify pass.
+- [ ] **Flag arm A — stock Strata env flags** (source: `loop/2026-12-09-habr-strata-seppia-speed.md`,
+      Habr 1117050). Each flag is its own arm on the same prompts, 3 reps warm, one flag at a time,
+      then the surviving stack re-measured: `STRATA_FUSE_CONVAB=1` (+4.4 % upstream), 
+      `STRATA_ROUTE_TAIL_SKIP=5` (+5.1 %), `STRATA_GDN_TC_ANY_SMS=1` (+2.8 % prefill),
+      `STRATA_POOL_SPIN_US=200` (CPU per token, not tok/s), and the no-RoPE-table build option
+      only if the install exposes it. Record decode p50/worst **and** prefill p50 per arm.
+      Adoption rule: a flag needs >= 5 % decode on two independent 3-rep rounds, or >= 10 %
+      prefill with no decode regression; anything under 2 % twice is noise and is dropped.
+- [ ] **Flag arm B — `dzubakin/strata-scoria` fork, only if arm A shows headroom.** Build from
+      source at the pinned commit, run with **no** fork flags first and require parity with stock
+      (the fork claims upstream behaviour with flags off). Then `--float-extras` is *out of scope*:
+      it exists to keep a pack that does not fit VRAM/RAM, and SQ-15 fits one card — the author's
+      own numbers show ~1.0x when the pack fits. If the fork does not list Inkling-2-Mini support,
+      record "unsupported" and stop; do not port kernels.
 - [ ] Tool-calling probe through the OpenAI surface: one request that must return
       `finish_reason=tool_calls` with the expected function name; no pass, no adoption.
 - [ ] Restore the box: `docker start qwen-coder`, then prove :5013 answers a real completion and
@@ -55,7 +69,7 @@ Estimated: -
 
 - A table in `docs/model-roles.md` + an episodic ai-memory page with, per arm: pack, ctx,
   decode tok/s p50/worst, acceptance, and the three task artifact checks — and one explicit
-  verdict line.
+  verdict line. The flag arm's rows carry the flag name and its delta, not just a stack total.
 - Adoption gate, all three: **>= 71 tok/s** on pi's suite (25 % over the 57 tok/s EXL3 lane),
   tool calls intact, and the three artifacts verified by hand on both lanes.
 - If the gate fails or the installer will not run on sm_89: the page says so with the measured
@@ -71,3 +85,8 @@ Estimated: -
   beside the coder lane's drafter.
 - The 2026-11-30 journal page already carries the vendor numbers and the reason this is not a
   TabbyAPI drop-in; do not re-derive them, link to it.
+- The flag list and its per-flag deltas are from Habr 1117050 (fork `dzubakin/strata-scoria`),
+  read and corrected in `loop/2026-12-09-habr-strata-seppia-speed.md`. Those deltas were measured
+  on an RX 7800 XT and an RTX 5060 — same silicon class, not our card; treat them as hypotheses,
+  never as expected values. `--float-extras` is a memory-saving feature for packs that do not fit,
+  not a speed flag; SQ-15 fits, so it stays out of this pilot.
