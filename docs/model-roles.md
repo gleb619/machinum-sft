@@ -94,6 +94,38 @@ foreign characters, Cyrillic share 0.79, and the three semantic examples — lic
 the boats, the reel in the tin — all in `docs/model-candidates.md`. Quote those; do not derive
 a quality score from them.
 
+## Measured: the Strata / Inkling pilot (T45, 2026-12-09)
+
+The coder lane was a **third** lane, not a role in the table above: pi's `qwen3-coder-30b-a3b`.
+T45 asked whether Strata + Inkling-2-Mini SQ-15 + DFlash2 beats its 57 tok/s EXL3 build on this
+box's 2 × RTX 4060 Ti. It runs, and the numbers are real, but **it is not adopted**: the lane it
+was measured against no longer exists (pi moved to vLLM at 421 code / 351 bugfix / 92 prose,
+`docs/lane.md:7-11`), and against that lane Strata loses on code and prose.
+
+| arm (32 K ctx, parallel 1, temp 0) | bugfix | unittest | rename | codegen | prose |
+| --- | --- | --- | --- | --- | --- |
+| SQ-15 split over 2 cards, no draft | 177 | 90 | 123 | 82 | 54 |
+| SQ-15 on one card (`--gpu 0`), no draft | 188 | 94 | 129 | 87 | 57 |
+| SQ-15 on one card, **DFlash2 forced** (`--draft on`), 3 reps | **606** | **283** | **443** | **265** | **76** |
+| + `STRATA_FUSE_CONVAB` / `ROUTE_TAIL_SKIP` / `GDN_TC_ANY_SMS` / `POOL_SPIN_US` | — | — | — | — | all four within 0.3 % of the no-draft split arm |
+
+All values are decode tok/s from a streamed OpenAI request (`(completion_tokens-1) / (last chunk −
+first chunk)`), 3 reps per prompt except the single-card no-draft and flag rows (1 rep each).
+A fresh, uncached 256-token Russian prompt ran end-to-end at 55.9 tok/s, so the 76 is not a
+conversation-cache artefact. Tool calling passed (`finish_reason=tool_calls`, `get_weather{city:
+Kazan}`), and the bugfix and rename artifacts were correct by hand.
+
+Three findings worth keeping:
+
+- **DFlash2 does not run when the pack is split across cards on CUDA.** The engine says so and
+  starts plain; forcing it on one card is what produces the 3-4× on code. The pack must sit on a
+  single 16 GB card, which SQ-15 (14.35 GB) only just allows.
+- **The four upstream `STRATA_*` flags from Habr 1117050 are Qwen/MoE kernel switches** and are
+  no-ops on Inkling — the fork's per-flag deltas do not transfer, which is why the arm exists.
+- **Strata's own auto-tuner is wrong on this card**: it measured "1.01x, plain decoding 37 tok/s"
+  and turned drafting off, while forced-on measured 606 tok/s on bugfix and 56.7 no-draft on
+  prose. Treat its drafting verdict as advisory, never as a result.
+
 ## See also
 
 - [model-tags.md](model-tags.md) — every `machinum:*` tag: corpus, hyperparameters, digest.
