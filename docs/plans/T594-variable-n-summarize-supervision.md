@@ -66,4 +66,23 @@ One GPU job at a time; the worker queue is the lock. The coder lane may be stopp
 and must be restored with a real completion plus per-card RSS. No invented prose: every target is
 a teacher reply. No commit from the experiment run; the loop reviews and commits.
 
+## Result
+
+**Step 1 (teacher adherence) — measured 2026-12-12.** Same four ruler cases (chapters 4 and 16,
+N=6 and N=15, held out of every build), temp 0, `think: false`, product summarize system prompt:
+
+| teacher | N=6 | N=15 | requests | wall |
+| --- | --- | --- | --- | --- |
+| `igorls/gemma-4-12B-it-heretic-GGUF:latest` | 2/2 exact | 2/2 exact | 4 | 42.8 s |
+| `gpt-oss:20b` | 2/2 exact | 0/2 (14 of 15 twice) | 4 | 53.9 s |
+| `machinum:4b` family (13:24 round, same ruler) | 17/24 | 3/24 (w8 emitted 16-31 notes) | 6 per arm | — |
+
+Decision: the 4B teacher is refuted for this row — it over-produces every count above 10, so it
+cannot supply N=15 targets. `gemma-4-12B-it-heretic` is the teacher for the 63 new rows; its 15
+bullets are content-bearing (chapter 4 reply: 15 distinct plot facts, no padding). The existing
+126 N=10 rows stay untouched, so the arm changes the supervised count set, not the N=10 prose.
+Export flag and tests: child run `cyan-swift-altair-1dpzz` against
+`out/agent-reports/T594/spec-step2a.md`. Lane: stopped 14:16, restored 14:24 with a real completion
+(`OK!`) at 13 770 / 13 738 MiB per card.
+
 <!-- provenance: measured by the 18-case ruler, 2026-12-12 -->
