@@ -40,11 +40,17 @@ Planned: 1h
       refusal messages. — `a2eee39`: `--triples-out` takes a `.jsonl` file or a directory, a
       `.jsonl` argument with two protocols is refused rc=2, refusal lines name the destination;
       `tests/test_export_protocol_triples.py` 21/21 (3 new), `GUARD OK` dirty and clean.
-- [ ] Add the merge step that builds a slice directory: N=10 rows copied untouched, N=6 and N=15
+- [x] Add the merge step that builds a slice directory: N=10 rows copied untouched, N=6 and N=15
       rows from one teacher export each (21 requests per count), each accepted row duplicated 6x to
-      match the shipped slice shape.
-- [ ] Assert the slice: 378 rows, distribution `{6:126, 10:126, 15:126}`, every row has
-      `requested_items`, and every target's bullet count equals its `requested_items`.
+      match the shipped slice shape. — 17:15: `scripts/build_count_slice.py` (new, 9 tests) takes
+      `--count <items>:<path>` because the teacher export's triples file keeps only `messages`, and
+      writes `data/slices/w10/summaries.jsonl`. Both exports 21/21 accepted (N=6 128.8 s, N=15
+      224.8 s, `igorls/gemma-4-12B-it-heretic`, temp 0, `think:false`).
+- [x] Assert the slice: 378 rows, distribution `{6:126, 10:126, 15:126}`, every row has
+      `requested_items`, and every target's bullet count equals its `requested_items`. —
+      `wrote data/slices/w10/summaries.jsonl: 378 rows, distribution {10: 126, 6: 126, 15: 126}`,
+      probe: `(6,6):126 (10,10):126 (15,15):126`, 21 distinct prompts per count, N=10 `messages`
+      byte-identical to `data/slices/w7/v7`.
 
 ## Stopping number
 
