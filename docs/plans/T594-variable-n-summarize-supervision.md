@@ -93,3 +93,16 @@ Export flag and tests: child run `cyan-swift-altair-1dpzz` against
 (`OK!`) at 13 770 / 13 738 MiB per card.
 
 <!-- provenance: measured by the 18-case ruler, 2026-12-12 -->
+
+**Step 3 (corpus rebuild) — measured 2026-12-12 18:26.** `data/slices/w10` holds the 378-row
+summarize slice plus the four v7-tf92 components copied byte-for-byte, so this arm differs from
+`machinum-4b-w9-tf92` in the count spread alone. `data/slices` is git-ignored, so the directory
+reaches the box only by hand (`tar czf - -C data/slices w10 | ssh … 'tar xzf -'`); a config push
+does not carry it. `msft data build` on the box: 731 records in, 589 out, 142 dropped as
+`excluded_case`, train 556 / val 33, 296 663 tokens. The ruler exclusion keeps the spread —
+summarize rows 6:126, 10:90, 15:120 — and the bullet sums are 756 / 900 / 1 800, i.e. rows x
+count exactly on every count, so no training target lost its shape. Train
+`train-20261212T125103Z-f7da` (epochs 3, seed 42, unchanged) started with the lane stopped
+(34 / 2 MiB free per card) and merge `merge-20261212T125218Z-cd74` queued behind it.
+Quantize cannot run in the worker (no `/opt/llama.cpp`, T584), so it runs as
+`ghcr.io/ggml-org/llama.cpp:full-cuda` on the host, the route the w9-tf92 export used.

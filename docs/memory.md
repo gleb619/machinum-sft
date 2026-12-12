@@ -443,3 +443,17 @@ for the next round; the next attempt needs a bigger corpus or a task the base de
   and "restored" it — the tracked sha drifted from `3ffd86c2…` without any diff being noticed. Every
   script that patches a tracked config keeps its own backup and a `trap … EXIT` restore, and grading
   compares the sha, not the file's look.
+
+## 2026-12-12 — a slice the box does not have cannot train (measured)
+
+- **`data/` is git-ignored, so a new slice reaches the box only by hand.** `msft remote signal data`
+  answered `rc=0` and the job died in seconds: `error: data input not found:
+  /workspace/data/slices/w10`. `scripts/configs.sh push` syncs the yaml, never the data. Pipe the
+  directory (`tar czf - -C data/slices w10 | ssh <host> 'tar xzf - -C …/data/slices'`), then
+  `wc -l` its files on the box before signalling.
+- **`msft remote signal` prints only `signal <kind> -> rc=0`, so "queued" and "never landed" look the
+  same.** Read back the job file: `docker exec msft-worker ls /workspace/.worker/inbox /running
+  /done`. Repeated signals during that blindness queued three duplicate jobs; the queue is FIFO and
+  runs them all.
+- **The box clock runs ~9 min behind the laptop's UTC**, so a heartbeat age computed from a local
+  `date` reads as stale when it is seconds old. Compare `date -u` on the box before calling HEAL.
