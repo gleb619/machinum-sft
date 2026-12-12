@@ -12,6 +12,7 @@ import json
 import re
 import sqlite3
 import stat
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,20 @@ from msft.cli import main
 from msft.material import ConfigError
 
 DAY = "2026-11-10"
+
+
+def recent_date(*, days: int = 3) -> str:
+    """An RFC-2822 publish date `days` old, for fixtures whose outcome depends on recency.
+
+    The recency bonus is banded at 30 and 180 days (`material._recency_bonus`), so an absolute
+    "recent" date silently moves into the next band as the calendar advances and flips the score
+    under every expand decision a run-path test asserts. Measured 2026-12-12: `STRONG`'s fixed
+    `2026-11-09` crossed the 30-day boundary on 2026-12-09, so its author child stopped being
+    enqueued and five tests failed while `main` carried no code change. Band unit tests keep an
+    explicit `now` instead, which stays deterministic by construction.
+    """
+    when = material.date_cls.today() - timedelta(days=days)
+    return when.strftime("%a, %d %b %Y 10:00:00 +0000")
 
 # The autouse `offline_probes` fixture replaces `material.run_webbridge` module-wide; the one
 # test that verifies the seam itself needs the original function.
@@ -200,7 +215,7 @@ STRONG = habr_item(
     "https://habr.com/ru/articles/900001/",
     "LoRA fine-tuning LLM на практике",
     summary="<p>Обучение LoRA адаптера: VRAM, датасет 12k примеров, QLoRA</p>",
-    published="Mon, 09 Nov 2026 10:00:00 +0000",
+    published=recent_date(),
     tags=["machine learning"],
     author="alice",
 )
@@ -768,7 +783,7 @@ def test_run_still_drops_an_unscored_search_item(
         NOISE["url"] + "/",
         NOISE["title"],
         summary="<p>доски, гвозди</p>",
-        published="Sun, 08 Nov 2026 10:00:00 +0000",
+        published=recent_date(days=4),
         tags=["diy"],
         author="carol",
     )
@@ -907,6 +922,20 @@ def test_score_recency_bonus(cfg: material.MaterialCfg) -> None:
     assert round(delta, 3) == 0.2
 
 
+def test_run_fixture_publish_date_stays_inside_the_first_recency_band() -> None:
+    """The run-path fixtures must not age out of the band their assertions were written for.
+
+    `STRONG` carries a real expand decision: its score clears `expand_min + 0.15` only while the
+    recency bonus is 0.20, which stops at 30 days. Five tests went red on their own when the
+    fixture's absolute date crossed that line on 2026-12-09, with no code change on `main`.
+    """
+    when = material._parse_date(STRONG["pubDate"])
+    assert when is not None, "the fixture carries a parseable publish date"
+    assert (material.date_cls.today() - when).days <= 30, (
+        "STRONG must stay inside the first recency band, or use recent_date()"
+    )
+
+
 def test_score_stars_bonus(cfg: material.MaterialCfg) -> None:
     popular = item(site="github", title="LoRA", summary="llm adapter", stars=5_000)
     quiet = item(site="github", title="LoRA", summary="llm adapter", stars=3)
@@ -939,7 +968,7 @@ def test_run_collects_fetches_and_dedupes(
         "https://habr.com/ru/articles/900004/",
         "Как я чинил забор",
         summary="<p>доски, гвозди</p>",
-        published="Sun, 08 Nov 2026 10:00:00 +0000",
+        published=recent_date(days=4),
         tags=["diy"],
         author="carol",
     )
@@ -3060,7 +3089,7 @@ def test_the_probe_cache_makes_two_links_one_subprocess(
         "https://habr.com/ru/articles/900003/",
         "QLoRA adapter training notes",
         summary="<p>QLoRA adapter, VRAM, dataset of 20k samples</p>",
-        published="Mon, 09 Nov 2026 12:00:00 +0000",
+        published=recent_date(days=1),
         tags=["machine learning"],
         author="dave",
     )
@@ -3455,7 +3484,7 @@ def chain_two_items(cfg: material.MaterialCfg, monkeypatch: pytest.MonkeyPatch) 
         "https://habr.com/ru/articles/900010/",
         "QLoRA adapter follow-up",
         summary="<p>llm adapter, 12k dataset</p>",
-        published="Tue, 10 Nov 2026 09:00:00 +0000",
+        published=recent_date(days=2),
         tags=["ml"],
         author="alice",
     )
