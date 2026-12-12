@@ -34,10 +34,12 @@ Planned: 1h
 
 ## Steps
 
-- [ ] Add an output-path flag to `scripts/export_protocol_triples.py` (e.g. `--triples-out
+- [x] Add an output-path flag to `scripts/export_protocol_triples.py` (e.g. `--triples-out
       DIR/FILE`) that defaults to today's path, so the default run stays byte-identical; a test
       asserts the default destination is unchanged and the flag redirects both the file and the
-      refusal messages.
+      refusal messages. — `a2eee39`: `--triples-out` takes a `.jsonl` file or a directory, a
+      `.jsonl` argument with two protocols is refused rc=2, refusal lines name the destination;
+      `tests/test_export_protocol_triples.py` 21/21 (3 new), `GUARD OK` dirty and clean.
 - [ ] Add the merge step that builds a slice directory: N=10 rows copied untouched, N=6 and N=15
       rows from one teacher export each (21 requests per count), each accepted row duplicated 6x to
       match the shipped slice shape.
