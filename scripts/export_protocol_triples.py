@@ -12,7 +12,8 @@ Plan by default; add `--execute` to send the requests:
     python scripts/export_protocol_triples.py --protocol all --execute
 
 Raw exchanges land in `out/export/<protocol>/raw.jsonl`; the normalised triples land in
-`data/summaries-v1/summaries.jsonl` and `data/ner-v1/ner.jsonl`.
+`data/summaries-v1/summaries.jsonl` and `data/ner-v1/ner.jsonl`. `--triples-out` redirects the
+triples to a file or a directory so a second count slice never overwrites the first.
 
 The endpoint is resolved like the rest of the repo resolves the box, and the host is never
 printed: display always uses `$MSFT_ENDPOINT`.
@@ -63,6 +64,16 @@ PROMPT_FILES = (
 )
 CHAPTER_RE = re.compile(r"^chapter-(\d+)\.en\.md$")
 FENCE_RE = re.compile(r"^\s*```[A-Za-z0-9_-]*\s*\n(.*?)\n\s*```\s*$", re.S)
+
+
+def triples_destination(protocol: str, triples_out: Path | None, data_root: Path) -> Path:
+    """Resolve one protocol's triples path; a `.jsonl` argument names the file itself."""
+    directory, filename = OUTPUT_PATHS[protocol]
+    if triples_out is None:
+        return data_root / directory / filename
+    if triples_out.suffix == ".jsonl":
+        return triples_out
+    return triples_out / filename
 
 
 # --- prompts -------------------------------------------------------------
@@ -307,6 +318,7 @@ def export_protocol(
     min_records: int = MIN_RECORDS,
     chat: Any = chat_once,
     note_count: int = NOTE_COUNT,
+    triples_out: Path | None = None,
 ) -> dict[str, Any]:
     """Run one protocol, write raw + normalised JSONL, and return its accounting."""
     started = time.monotonic()
@@ -396,16 +408,16 @@ def export_protocol(
         f"dropped={json.dumps(dropped, sort_keys=True)}"
     )
 
+    triples_path = triples_destination(protocol, triples_out, data_root)
+
     if records_out < min_records:
-        print(f"REFUSE {protocol}: recordsOut={records_out} < {min_records}; triples not written")
+        print(f"REFUSE {protocol}: recordsOut={records_out} < {min_records}; {triples_path} empty")
     elif records_out != records_in:
         print(
             f"REFUSE {protocol}: recordsOut={records_out} != recordsIn={records_in}; "
-            "partial dataset not written"
+            f"partial dataset not written to {triples_path}"
         )
     else:
-        directory, filename = OUTPUT_PATHS[protocol]
-        triples_path = data_root / directory / filename
         write_atomic(triples_path, "".join(line + "\n" for line in lines))
         result["triples"] = triples_path
         result["lines"] = len(lines)
@@ -474,6 +486,12 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"summary notes the prompt asks for (default: {NOTE_COUNT}); ner ignores it",
     )
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="root for raw exchanges")
+    parser.add_argument(
+        "--triples-out",
+        type=Path,
+        default=None,
+        help="triples destination: a .jsonl file or a directory (default: data/<protocol>-v1)",
+    )
     parser.add_argument("--timeout", type=float, default=REQUEST_TIMEOUT_S)
     parser.add_argument("--execute", action="store_true", help="send the requests")
     return parser
@@ -485,6 +503,16 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.chapters.is_dir():
         print(f"chapters directory not found: {args.chapters}", file=sys.stderr)
+        return 2
+    if (
+        args.triples_out is not None
+        and args.triples_out.suffix == ".jsonl"
+        and len(protocols) > 1
+    ):
+        print(
+            "--triples-out names one file; select one protocol or pass a directory",
+            file=sys.stderr,
+        )
         return 2
     chapters = parse_chapters(args.chapters, args.limit)
     if not chapters:
@@ -531,6 +559,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.tl254,
                 timeout=args.timeout,
                 note_count=args.note_count,
+                triples_out=args.triples_out,
             )
         )
 

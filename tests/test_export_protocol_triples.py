@@ -258,3 +258,67 @@ def test_exported_summary_rows_record_the_requested_count(tmp_path: Path, prompt
     assert rows[0]["requested_items"] == 15
     assert "Give 15 notes." in rows[0]["user"]
     assert not (data_root / "summaries-v1" / "summaries.jsonl").exists()
+
+
+def test_triples_destination_defaults_to_the_shipped_path(tmp_path: Path) -> None:
+    module = load_module()
+    assert module.triples_destination("summary", None, tmp_path) == (
+        tmp_path / "summaries-v1" / "summaries.jsonl"
+    )
+    assert module.triples_destination("ner", Path("slice"), tmp_path) == Path("slice") / "ner.jsonl"
+    assert module.triples_destination("summary", Path("x/count6.jsonl"), tmp_path) == Path(
+        "x/count6.jsonl"
+    )
+
+
+@pytest.mark.skipif(NODE is None or not TL254.is_file(), reason="node v22 and TL254 are needed")
+def test_triples_out_file_is_written_instead_of_the_shipped_path(
+    tmp_path: Path, prompts: Path
+) -> None:
+    module = load_module()
+    chapters_dir = tmp_path / "chapters"
+    chapters_dir.mkdir()
+    (chapters_dir / "chapter-1.en.md").write_text("chapter-1 body", encoding="utf-8")
+
+    def fake_chat(endpoint, teacher, system, user, timeout):
+        return "- first fact\n- second fact\n- third fact\n"
+
+    data_root = tmp_path / "data"
+    target = tmp_path / "slice-count6" / "summaries.jsonl"
+    result = module.export_protocol(
+        "summary",
+        module.parse_chapters(chapters_dir),
+        prompts,
+        "http://example.invalid:1",
+        "fake:tag",
+        0,
+        tmp_path / "out",
+        TL254,
+        data_root,
+        sleep=0,
+        min_records=1,
+        chat=fake_chat,
+        triples_out=target,
+    )
+    assert result["ok"], result
+    assert result["triples"] == target
+    assert len(target.read_text(encoding="utf-8").splitlines()) == 1
+    assert not (data_root / "summaries-v1" / "summaries.jsonl").exists()
+
+
+def test_one_triples_file_with_two_protocols_is_refused(tmp_path: Path) -> None:
+    module = load_module()
+    chapters_dir = tmp_path / "chapters"
+    chapters_dir.mkdir()
+    (chapters_dir / "chapter-1.en.md").write_text("body", encoding="utf-8")
+    rc = module.main(
+        [
+            "--protocol",
+            "all",
+            "--chapters",
+            str(chapters_dir),
+            "--triples-out",
+            str(tmp_path / "one.jsonl"),
+        ]
+    )
+    assert rc == 2
