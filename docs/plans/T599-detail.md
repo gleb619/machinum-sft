@@ -1,0 +1,1 @@
+a --note-count 6 run wrote 21 rows with key set ['messages'] — lever: tooling clarity; stopping: triples carry the count or the docstring says it does not; plan: docs/plans/T598-export-requested-items.md
