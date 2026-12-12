@@ -68,7 +68,7 @@ a teacher reply. No commit from the experiment run; the loop reviews and commits
 
 ## Result
 
-**Step 2 blocker — measured 2026-12-12 16:20 (`eb0c2f8`).** The slice is not 63 rows. Grouping
+**Step 2 blocker — measured 2026-12-12 16:00 (`eb0c2f8`).** The slice is not 63 rows. Grouping
 `data/slices/w7/v7/summaries.jsonl` by `sha256(messages[1].content)` gives 21 distinct prompts with
 **6 accepted copies each** (126 rows, all `exactly 10`), so a 3-count slice is 378 rows. And
 `scripts/export_protocol_triples.py` writes triples only to `data/summaries-v1/summaries.jsonl`
