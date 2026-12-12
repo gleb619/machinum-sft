@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import shutil
@@ -14,7 +15,9 @@ SCRIPT = REPO / "scripts" / "export_protocol_triples.py"
 TL254 = Path(
     "/home/boris/WORKSPACE/machinum-pipeline/packages/tools/dist/modification/sft-triples.js"
 )
+PROMPTS = Path("/home/boris/WORKSPACE/machinum-pipeline/packages/tools/prompts")
 NODE = shutil.which("node")
+DEFAULT_USER_SHA256 = "72a2e6177f52072cfc22a6d003cb673a0842408774f42de761748b98f1d5c725"
 
 
 def load_module():
@@ -57,6 +60,45 @@ def test_ner_prompt_layout_uses_none_lists(prompts: Path) -> None:
     system, user = module.build_prompts("ner", prompts, "CHAPTER TEXT")
     assert system == "GLOSSARY SYSTEM"
     assert user == "known=none candidates=none text=CHAPTER TEXT"
+
+
+def test_note_count_changes_only_the_summary_user_prompt(prompts: Path) -> None:
+    module = load_module()
+    default_system, default_user = module.build_prompts("summary", prompts, "CHAPTER TEXT")
+    system, user = module.build_prompts("summary", prompts, "CHAPTER TEXT", note_count=15)
+    assert system == default_system
+    assert "Give 15 notes." in user
+    assert "count=15" in user
+    assert "count=10" not in user
+    assert user != default_user
+
+    ner_default = module.build_prompts("ner", prompts, "CHAPTER TEXT")
+    assert module.build_prompts("ner", prompts, "CHAPTER TEXT", note_count=15) == ner_default
+
+
+def test_cli_note_count_defaults_to_ten_and_accepts_a_flag() -> None:
+    module = load_module()
+    parser = module.build_parser()
+    assert parser.parse_args([]).note_count == 10
+    assert parser.parse_args(["--note-count", "15"]).note_count == 15
+
+
+@pytest.mark.skipif(not PROMPTS.is_dir(), reason="the pipeline prompt blocks are needed")
+def test_default_summary_user_prompt_is_byte_identical() -> None:
+    """note_count=10 must render exactly the prompt the teacher export shipped before T594."""
+    module = load_module()
+    _system, user = module.build_prompts("summary", PROMPTS, "CHAPTER TEXT")
+    assert hashlib.sha256(user.encode()).hexdigest() == DEFAULT_USER_SHA256
+    assert user.count("exactly 10") == 2
+
+
+@pytest.mark.skipif(not PROMPTS.is_dir(), reason="the pipeline prompt blocks are needed")
+def test_summary_prompt_states_the_requested_note_count() -> None:
+    module = load_module()
+    system, user = module.build_prompts("summary", PROMPTS, "CHAPTER TEXT", note_count=15)
+    assert user.count("exactly 15") == 2
+    assert "exactly 10" not in user
+    assert system == module.build_prompts("summary", PROMPTS, "CHAPTER TEXT")[0]
 
 
 def test_render_leaves_unmatched_slots_untouched() -> None:
@@ -175,3 +217,44 @@ def test_one_messages_line_per_accepted_item(tmp_path: Path, prompts: Path) -> N
         assert [turn["role"] for turn in row["messages"]] == ["system", "user", "assistant"]
         assert row["messages"][-1]["content"]
         assert row["messages"][-1]["content"] != row["messages"][-2]["content"]
+
+    raw_rows = [json.loads(line) for line in (raw_path(tmp_path)).read_text().splitlines()]
+    assert [row["requested_items"] for row in raw_rows] == [10, 10]
+
+
+def raw_path(tmp_path: Path, protocol: str = "summary") -> Path:
+    return tmp_path / "out" / "export" / protocol / "raw.jsonl"
+
+
+def test_exported_summary_rows_record_the_requested_count(tmp_path: Path, prompts: Path) -> None:
+    """A non-default note count reaches both the prompt and the accepted raw row."""
+    module = load_module()
+    chapters_dir = tmp_path / "chapters"
+    chapters_dir.mkdir()
+    (chapters_dir / "chapter-1.en.md").write_text("chapter-1 body", encoding="utf-8")
+
+    def fake_chat(endpoint, teacher, system, user, timeout):
+        return "- first fact\n- second fact\n- third fact\n"
+
+    data_root = tmp_path / "data"
+    module.export_protocol(
+        "summary",
+        module.parse_chapters(chapters_dir),
+        prompts,
+        "http://example.invalid:1",
+        "fake:tag",
+        0,
+        tmp_path / "out",
+        tmp_path / "missing-sft-triples.js",
+        data_root,
+        sleep=0,
+        min_records=1,
+        chat=fake_chat,
+        note_count=15,
+    )
+
+    rows = [json.loads(line) for line in raw_path(tmp_path).read_text().splitlines()]
+    assert len(rows) == 1
+    assert rows[0]["requested_items"] == 15
+    assert "Give 15 notes." in rows[0]["user"]
+    assert not (data_root / "summaries-v1" / "summaries.jsonl").exists()

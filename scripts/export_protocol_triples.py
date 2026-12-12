@@ -80,7 +80,9 @@ def _read(prompts_dir: Path, name: str) -> str:
     return (prompts_dir / name).read_text(encoding="utf-8")
 
 
-def build_prompts(protocol: str, prompts_dir: Path, chapter: str) -> tuple[str, str]:
+def build_prompts(
+    protocol: str, prompts_dir: Path, chapter: str, *, note_count: int = NOTE_COUNT
+) -> tuple[str, str]:
     """The exact system/user pair the pipeline sends for this protocol."""
     if protocol == "summary":
         system = "\n\n".join(
@@ -92,7 +94,7 @@ def build_prompts(protocol: str, prompts_dir: Path, chapter: str) -> tuple[str, 
         )
         user = render(
             _read(prompts_dir, "summary.user.md"),
-            {"count": str(NOTE_COUNT), "text": chapter},
+            {"count": str(note_count), "text": chapter},
         )
         return system, user
     if protocol == "ner":
@@ -304,6 +306,7 @@ def export_protocol(
     sleep: float = 1.0,
     min_records: int = MIN_RECORDS,
     chat: Any = chat_once,
+    note_count: int = NOTE_COUNT,
 ) -> dict[str, Any]:
     """Run one protocol, write raw + normalised JSONL, and return its accounting."""
     started = time.monotonic()
@@ -313,7 +316,7 @@ def export_protocol(
 
     for number, path in chapters:
         chapter = path.read_text(encoding="utf-8")
-        system, user = build_prompts(protocol, prompts_dir, chapter)
+        system, user = build_prompts(protocol, prompts_dir, chapter, note_count=note_count)
         accepted: str | None = None
         reason = "no attempt"
         for attempt in range(retries + 1):
@@ -346,6 +349,7 @@ def export_protocol(
             {
                 "protocol": protocol,
                 "chapter": number,
+                "requested_items": note_count,
                 "system": system,
                 "user": user,
                 "reply": accepted,
@@ -412,11 +416,17 @@ def export_protocol(
     return result
 
 
-def plan_protocol(protocol: str, chapters: list[tuple[int, Path]], prompts_dir: Path) -> None:
+def plan_protocol(
+    protocol: str,
+    chapters: list[tuple[int, Path]],
+    prompts_dir: Path,
+    *,
+    note_count: int = NOTE_COUNT,
+) -> None:
     """Print what would be sent, without touching the endpoint or writing anything."""
     for number, path in chapters:
         chapter = path.read_text(encoding="utf-8")
-        system, user = build_prompts(protocol, prompts_dir, chapter)
+        system, user = build_prompts(protocol, prompts_dir, chapter, note_count=note_count)
         print(
             f"plan protocol={protocol} chapter={number} chars={len(chapter)} "
             f"system={len(system)} user={len(user)}"
@@ -457,6 +467,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--tl254", type=Path, default=DEFAULT_TL254)
     parser.add_argument("--retries", type=int, default=3, help="retries after the first attempt")
     parser.add_argument("--limit", type=int, default=None, help="use only the first N chapters")
+    parser.add_argument(
+        "--note-count",
+        type=int,
+        default=NOTE_COUNT,
+        help=f"summary notes the prompt asks for (default: {NOTE_COUNT}); ner ignores it",
+    )
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="root for raw exchanges")
     parser.add_argument("--timeout", type=float, default=REQUEST_TIMEOUT_S)
     parser.add_argument("--execute", action="store_true", help="send the requests")
@@ -487,7 +503,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.execute:
         for protocol in protocols:
-            plan_protocol(protocol, chapters, args.prompts)
+            plan_protocol(protocol, chapters, args.prompts, note_count=args.note_count)
         print(f"plan: {len(protocols) * len(chapters)} request(s) would be sent; pass --execute")
         return 0
 
@@ -514,6 +530,7 @@ def main(argv: list[str] | None = None) -> int:
                 out_dir,
                 args.tl254,
                 timeout=args.timeout,
+                note_count=args.note_count,
             )
         )
 
