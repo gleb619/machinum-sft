@@ -1,0 +1,69 @@
+# T593 — supervise the requested note count, not only `exactly 10`
+
+## Keywords
+
+summarize, item_count, variable N, note count, corpus shape, data/slices/w7/v7/summaries.jsonl,
+docs/eval/summarize-holdout.jsonl, msft probe, msft data build, teacher, T592
+
+## Goal
+
+T592's 18-case held-out ruler measures what the six-case ruler could not: the models hold a
+requested note count only near the value the corpus supervised. Across four arms and 72 requests
+(`item_count`, temp 0, one request per case):
+
+| arm | N=6 | N=10 | N=15 | total |
+| --- | --- | --- | --- | --- |
+| `machinum:4b-w8-misc` (incumbent) | 5/6 | 6/6 | 0/6 | 11/18 |
+| `machinum:4b-w7-misc` | 4/6 | 5/6 | 2/6 | 11/18 |
+| `machinum:4b-w9-tf92` | 4/6 | 4/6 | 1/6 | 9/18 |
+| `machinum:4b-w6-misc` | 4/6 | 3/6 | 0/6 | 7/18 |
+| **by N** | **17/24** | **18/24** | **3/24** | 47/72 |
+
+Two facts follow. Prose generalises: the incumbent answers 6/6 at N=10 on chapters no training row
+saw, so the six-case ruler's 6/6 was a real capability, not memorisation. The **count** does not:
+`126 of 126` summarize rows carry one instruction (`exactly 10`), so every other request
+over-produces (N=15 replies carried 16-31 notes). Production renders `{{count}}`
+(`packages/tools/prompts/summary.user.md` in machinum-pipeline), so this is a product defect.
+
+Deliverable: summarize rows whose requested count varies, built from real teacher replies, and a
+trained arm that holds 15/18 on the ruler.
+
+## Time
+
+Planned: 2h
+
+## Steps
+
+1. Pick the teacher and prove its own count adherence first: two held-out passages at N=6 and N=15,
+   four requests, count the bullets. A teacher that misses its own instruction cannot supply
+   targets; refute the row at this step rather than after a corpus build.
+2. Rebuild the summarize rows at N in {6, 10, 15} from the same teacher prompt: 21 chapter windows
+   x 3 counts = 63 rows, each target a real reply, never invented. Keep the existing N=10 rows as
+   they are so the arm changes one variable (count spread), not the prose.
+3. Rebuild the corpus (`exclude_context_markers` unchanged, typofix stride 92) and assert the
+   count distribution is `{6: 21, 10: 21, 15: 21}` and that every target's bullet count equals its
+   prompt's requested count.
+4. Train, merge, quantize to Q4_K_S, export as a new tag `machinum:4b-w10-counts`. Never overwrite
+   `machinum:4b-w8-misc`, the incumbent.
+5. Grade on `docs/eval/summarize-holdout.jsonl` with the product summarize system prompt
+   (`out/weekend/W4/cases/summarize.system.json`), plus `docs/eval/heldout-50.jsonl` so the
+   format rulers do not regress.
+
+## Stopping number
+
+`item_count` >= 15/18 on the held-out ruler, with the N=15 slice >= 4/6 (today 0/6 for the
+incumbent). A total below 15/18 keeps w8-misc served and records the arm as a measured loser.
+
+## Done when
+
+A new tag exists whose 18-case `item_count` is >= 15/18 with N=15 >= 4/6, the corpus count
+distribution and per-row bullet counts are asserted in the build, and the incumbent's numbers are
+quoted beside it on the same case set and flags. Restore the coder lane before the report.
+
+## Rules
+
+One GPU job at a time; the worker queue is the lock. The coder lane may be stopped for the train
+and must be restored with a real completion plus per-card RSS. No invented prose: every target is
+a teacher reply. No commit from the experiment run; the loop reviews and commits.
+
+<!-- provenance: measured by the 18-case ruler, 2026-12-12 -->

@@ -49,4 +49,20 @@ queued until this set is the ruler.
 bench load after it, and the `vllm-coder` lane is not stopped. Never invent prose, never grade on a
 training row.
 
+## Result (2026-12-12)
+
+Step 4 shipped: `scripts/build-summarize-holdout.py` -> `docs/eval/summarize-holdout.jsonl`,
+18 cases (chapters 4/8/12/16/19/21 x N in {6, 10, 15}), `sha256 c5b7f6d0…`, 0 of 265 held-out user
+turns share a 200-char window with the ruler while the w8 positive control shares 21 309 of 260 —
+so the overlap check is live (chapter 16's control is vacuous: w8 never carried that chapter).
+
+Step 5, 72 requests over four arms at temp 0 under the product summarize system prompt:
+w8-misc 11/18, w7 11/18, w9-tf92 9/18, w6 7/18; **by requested count 17/24 (N=6), 18/24 (N=10),
+3/24 (N=15)**. Prose generalises (incumbent 6/6 at N=10 on unseen chapters); the *count* does not,
+because 126 of 126 training rows ask `exactly 10`.
+
+The plan's stopping rule fires: `w9-tf92` is 9/18 = 0.500 and N=15 is 3/24 across arms, so the
+six-case ruler is retired for `item_count` decisions. `w9-tf92` is not adopted as a served tag.
+Filed **T594** for variable-N supervision with `>= 15/18` and `N=15 >= 4/6` as its stopping number.
+
 <!-- provenance: refutation of T590, 2026-12-08 -->
