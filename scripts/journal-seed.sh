@@ -27,6 +27,7 @@ PAGES=(
   "$REPO/docs/memory.md|projects/machinum-sft/gotchas.md|gotcha|gotcha,caveats,training"
   "$REPO/docs/handoff.md|projects/machinum-sft/handoff.md|rule|handoff,workflow,remote"
   "$REPO/docs/run-2026-11-08.md|projects/machinum-sft/run-2026-11-08.md|fact|run,numbers,qwen3.5-4b"
+  "$REPO/docs/run-2026-12-12.md|projects/machinum-sft/run-2026-12-12.md|fact|run,summarize,ruler,count-law"
   "$REPO/docs/cli-audit.md|projects/machinum-sft/cli-audit.md|decision|cli,audit,automation"
   "$REPO/docs/model-choice.md|projects/machinum-sft/model-choice.md|decision|model,qwen,gemma,vram"
   "$REPO/AGENTS.md|projects/machinum-sft/agents-rules.md|rule|agents,rules,guard"
