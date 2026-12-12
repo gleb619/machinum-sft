@@ -68,6 +68,13 @@ a teacher reply. No commit from the experiment run; the loop reviews and commits
 
 ## Result
 
+**Step 2 blocker — measured 2026-12-12 16:20 (`eb0c2f8`).** The slice is not 63 rows. Grouping
+`data/slices/w7/v7/summaries.jsonl` by `sha256(messages[1].content)` gives 21 distinct prompts with
+**6 accepted copies each** (126 rows, all `exactly 10`), so a 3-count slice is 378 rows. And
+`scripts/export_protocol_triples.py` writes triples only to `data/summaries-v1/summaries.jsonl`
+(21 rows, key set `['messages']`), so a `--note-count 6` run overwrites the N=10 source this step
+says to keep. Filed as T597 before spending a GPU window on 42 teacher requests.
+
 **Step 1 (teacher adherence) — measured 2026-12-12.** Same four ruler cases (chapters 4 and 16,
 N=6 and N=15, held out of every build), temp 0, `think: false`, product summarize system prompt:
 
