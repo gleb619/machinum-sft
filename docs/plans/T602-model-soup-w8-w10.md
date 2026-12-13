@@ -37,11 +37,18 @@ Planned: 2h
   `out/w8w10-soup/adapter` — 169 907 128 B, `r 32 / alpha 32` (scale 1.0), `norm_ratio 0.99874`,
   worst module 7.6 % (`layers.2.mlp.down_proj`), sampled rebuild error equal to its Eckart-Young
   prediction to 5e-6, `peft.load_peft_weights` loads all 256 tensors, no NaN.
-- [ ] 3. Merge the soup adapter into the base (reuse `msft merge`'s path), quantize Q4_K_S and
+- [x] 3. Merge the soup adapter into the base (reuse `msft merge`'s path), quantize Q4_K_S and
   export as a new tag `machinum:4b-w8w10-soup`. Never overwrite w8 or w10.
-- [ ] 4. One GPU window: probe the soup on `docs/eval/summarize-holdout.jsonl` (18 cases) plus
+  **Checked 2026-12-13 09:35:** merged dir 9 342 819 437 B; the worker quantize died on T584
+  (no `llama.cpp` in the image), so convert + quantize ran on the host in the llama.cpp image —
+  29.4 s + 34.9 s, f16 8 665 617 152 B, Q4_K_S 2 635 700 992 B, tag `a37ac1a1150a`, `ollama show`
+  `qwen35 4.3B Q4_K_S`, `template source gguf_chat_template`. w8 and w10 untouched.
+- [x] 4. One GPU window: probe the soup on `docs/eval/summarize-holdout.jsonl` (18 cases) plus
   `docs/eval/heldout-50.jsonl`, same system prompt and flags as the 2026-12-13 round, and grade with
   `msft.evaluate._evaluate_case`.
+  **Checked 2026-12-13 09:35:** `out/ruler/20261213T093329-t602/` — item_count **10/18**
+  (N=6 6/6, N=10 4/6, N=15 0/6) against w10's 12/18 free on the same server; heldout-50 42/50
+  parity, 42/50 schema, 50/50 terms. Stopping number not met: measured loser.
 
 ## Stopping number
 
@@ -61,3 +68,11 @@ real completion and per-card RSS.
 One GPU job at a time. No invented targets and no retrain: the soup is arithmetic on two existing
 adapters. If the identity check in step 1 fails, close the row with that finding instead of
 fabricating a pair. No commit from the experiment run; the loop reviews and commits.
+
+## Outcome
+
+Closed 2026-12-13 09:35 as a **measured loser**. The soup is a real artefact
+(`machinum:4b-w8w10-soup`, 2 635 700 992 B) but it scores 10/18 on the count ruler against w10's
+12/18 on the same server, and 42/50 on both heldout-50 format gates against w10's 44/50. An
+average of two behaviours splits the difference; it cannot keep the count behaviour only w10 had.
+Same-tag re-runs stay possible because both parent tags remain served.

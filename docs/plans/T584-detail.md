@@ -1,1 +1,1 @@
-ollama-export.sh needs docker CLI in msft-worker (absent) and quantize needs /opt/llama.cpp (absent). Both worked around today, both belong in the image
+ollama-export.sh needs docker CLI in msft-worker (absent) and quantize needs /opt/llama.cpp (absent). Both worked around today per run; recurred 12-13 09:25 (w8w10-soup-quant rc 2 in 0.1 s, image machinum-sft:cu128 built 11-30 lacks /opt/llama.cpp though the Dockerfile has it): rebuild the image and prove /opt/llama.cpp/build/bin/llama-quantize.
