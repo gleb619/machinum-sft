@@ -27,7 +27,7 @@ The owner decides; the loop's job is to hand them the cost of each route.
 
 Planned: 1h
 
-Steps 1-3 spent 32 min (2026-12-13 10:13-10:45); step 4 waits on the owner.
+Steps 1-3 took 10:13-10:17 (2026-12-13); step 4 waits on the owner.
 
 ## Steps
 
