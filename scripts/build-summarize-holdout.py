@@ -1,10 +1,15 @@
 """Build the T592 held-out summarize ruler: six held-out chapters at three item counts.
 
-The ruler grades ``item_count`` only. No gold summary exists for the held-out prose: the model
-never trained on these chapters, and the teacher bullet list that sits beside each chapter in
-``data/slices/w7/v7/summaries.jsonl`` is not a reference for a different N. Every case therefore
-carries ``reference: ""``, and ``msft eval`` reads only ``task``, ``prompt_logged`` and
-``expected_lines``, which for a summarize case is the requested bullet count.
+The ruler grades ``item_count`` and ``summary_ratio``. No gold summary exists for the held-out
+prose: the model never trained on these chapters, and the teacher bullet list that sits beside
+each chapter in ``data/slices/w7/v7/summaries.jsonl`` is not a reference for a different N.
+Every case therefore carries ``reference: ""``, and ``msft eval`` reads only ``task``,
+``prompt_logged``, ``expected_lines`` and ``body_words``, which for a summarize case are the
+requested bullet count and the word count of the embedded chapter body.
+
+The item counts are 6, 8 and 10: the product's ``writeSummaries`` rejects a summary over 25 % of
+the chapter body, and these chapters carry 748-905 body words, so a 20-words-per-note reply fits
+only at 6-10 (kanban T611). The N=15 arm graded a configuration the product rejects.
 
 Provenance of the prompt: the teacher prompt is copied byte for byte from
 ``data/slices/w4/cases/summarize.jsonl`` with each literal ``exactly 10`` replaced by
@@ -19,7 +24,8 @@ The script asserts, and exits non-zero unless all hold:
 
 1. 18 cases, three distinct item counts, every ``expected_lines`` equal to the count its prompt asks
    for.
-2. The count appears in the prompt and never in the case id as a number of its own.
+2. The count appears in the prompt and never in the case id outside the chapter token (chapter 8
+   carries the digits of an N=8 arm, so the comparison removes ``ch08`` first).
 3. Zero overlap: no case passage shares a 200-character window with any user turn of the held-out
    build (``out/w9/dataset/train.jsonl`` plus ``out/w9/dataset/val.jsonl``).
 4. Positive control: the same check against ``out/w8/dataset/train.jsonl``, the build without the
@@ -39,7 +45,7 @@ CASES_OUT = Path("docs/eval/summarize-holdout.jsonl")
 TEMPLATE_CASES = Path("data/slices/w4/cases/summarize.jsonl")
 SUMMARIES = Path("data/slices/w7/v7/summaries.jsonl")
 HELD_OUT_CHAPTERS = (4, 8, 12, 16, 19, 21)
-ITEM_COUNTS = (6, 10, 15)
+ITEM_COUNTS = (6, 8, 10)
 HELD_OUT_CORPUS = (Path("out/w9/dataset/train.jsonl"), Path("out/w9/dataset/val.jsonl"))
 CONTROL_CORPUS = (Path("out/w8/dataset/train.jsonl"),)
 TEACHER_ITEM_COUNT = 10
@@ -127,6 +133,7 @@ def build_cases() -> tuple[list[dict], dict[int, str]]:
                     "prompt": build_prompt(prefix, suffix, body, count),
                     "expected_lines": count,
                     "requested_items": count,
+                    "body_words": len(body.split()),
                     "chapter": chapter,
                     "source": f"{SUMMARIES} :: {heading}",
                     "reference": "",
@@ -138,6 +145,11 @@ def build_cases() -> tuple[list[dict], dict[int, str]]:
 def numeric_tokens(text: str) -> set[int]:
     """Every number that stands alone in ``text``; ``ch16`` yields 16, never a bare 6."""
     return {int(token) for token in re.findall(r"\d+", text)}
+
+
+def count_leaks(case_name: str, chapter: int, count: int) -> bool:
+    """Whether the item count shows up in a case id outside its chapter token."""
+    return count in numeric_tokens(case_name.replace(f"ch{chapter:02d}", ""))
 
 
 def user_turns(paths: tuple[Path, ...]) -> list[str]:
@@ -166,6 +178,8 @@ def passage_failures(cases: list[dict], bodies: dict[int, str]) -> list[str]:
         passage, _, _ = rest.rpartition("\n" + CONTEXT_TAIL)
         if passage != bodies[case["chapter"]]:
             failures.append(f"{case['case']}: passage is not the chapter body verbatim")
+        if case["body_words"] != len(bodies[case["chapter"]].split()):
+            failures.append(f"{case['case']}: body_words is not the chapter body's word count")
     return failures
 
 
@@ -185,7 +199,7 @@ def case_failures(cases: list[dict]) -> list[str]:
             failures.append(f"{name}: prompt states the item count {len(stated)}x")
         if prompt.count(CONTEXT_HEAD) != 1 or prompt.count(CONTEXT_TAIL) != 1:
             failures.append(f"{name}: prompt does not open and close exactly one <context>")
-        if count in numeric_tokens(name):
+        if count_leaks(name, case["chapter"], count):
             failures.append(f"{name}: case id leaks the item count {count}")
         if count not in numeric_tokens(prompt):
             failures.append(f"{name}: prompt never states the item count {count}")

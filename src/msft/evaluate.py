@@ -5,7 +5,7 @@ The shapes being checked come from the pipeline prompts (`llm.format.xml.md`,
 one output unit per input line, `<result><id>N</id>...` blocks or `N=text` pairs with
 contiguous 1-based ids, and an optional trailing `<terms>[...]</terms>` JSON array. A summary
 is a bullet list, and its note count is checked against the reference's item count
-(``item_count``).
+(``item_count``) and its length against 25 % of the chapter body (``summary_ratio``).
 
 Which checks apply is a property of the case's ``task``, not of the reply: the translation
 contract above is scored only for ``translate`` (and for a missing or unknown task, which keeps
@@ -31,8 +31,12 @@ GATES = (
     "properties_shape",
     "line_parity",
     "item_count",
+    "summary_ratio",
     "terms_block",
 )
+
+#: R6 in the pipeline's `writeSummaries`: a chapter summary may not exceed this body fraction.
+SUMMARY_RATIO_CAP = 0.25
 
 #: Outcome of one check: ``None`` means "not applicable to this case".
 Outcome = tuple[bool | None, str]
@@ -260,6 +264,19 @@ def _check_item_count(reply: str, expected: Any) -> Outcome:
     return True, f"{counted} item(s)"
 
 
+def _check_summary_ratio(reply: str, body_words: Any) -> Outcome:
+    """Fail a summary whose word count exceeds 25 % of the chapter body's word count.
+
+    The pipeline's `writeSummaries` rejects the whole chapter on this cap, so a ruler that
+    counts items only grades a configuration the product will not ship (kanban T611).
+    """
+    if not isinstance(body_words, int) or isinstance(body_words, bool) or body_words <= 0:
+        return None, "body_words not set"
+    ratio = len(_clean_reply(reply).split()) / body_words
+    detail = f"{ratio:.3f} of body (cap {SUMMARY_RATIO_CAP})"
+    return ratio <= SUMMARY_RATIO_CAP, detail
+
+
 def _check_terms(reply: str) -> Outcome:
     """Check for exactly one `<terms>` block whose body is a JSON array of term objects."""
     bodies = _TERMS_RE.findall(reply)
@@ -319,6 +336,7 @@ def _evaluate_case(record: dict[str, Any], index: int) -> tuple[str, dict[str, O
             "properties_shape": _check_properties_shape(reply, mode),
             "line_parity": _check_line_parity(reply, record.get("expected_lines")),
             "item_count": _check_item_count(reply, record.get("expected_lines")),
+            "summary_ratio": _check_summary_ratio(reply, record.get("body_words")),
             "terms_block": _check_terms(reply),
         }
     except Exception as exc:  # a malformed case must become a failed gate, not a traceback

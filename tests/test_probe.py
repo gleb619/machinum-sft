@@ -80,3 +80,26 @@ def test_probe_without_task_keeps_the_translate_contract(
     assert result["ok"] is False
     terms = next(gate for gate in result["gates"] if gate["gate"] == "terms_block")
     assert terms["passed"] is False
+
+
+def test_probe_carries_body_words_so_the_summary_ratio_gate_runs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A dropped `body_words` makes the R6 gate report "not applicable" and grade nothing."""
+    cases = write_cases(
+        tmp_path,
+        [
+            {
+                "case": "s1",
+                "task": "summarize",
+                "prompt": "Summarize.",
+                "expected_lines": 2,
+                "body_words": 200,
+            }
+        ],
+    )
+    install(monkeypatch, {"Summarize.": "- one\n- two"})
+    result = probe.run("http://ollama.test:11434", "m:1", cases, system="sys")
+    ratio = next(gate for gate in result["gates"] if gate["gate"] == "summary_ratio")
+    assert ratio["detail"] != "not applicable in any case"
+    assert ratio["value"] == 1.0

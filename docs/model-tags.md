@@ -15,10 +15,16 @@ summarize count, and the count is the axis that matters for the product:
 
 | gate | `w10-counts` | `w8-misc` (previous) |
 | --- | --- | --- |
-| `docs/eval/summarize-holdout.jsonl`, free decode (18 cases) | **14/18** (6/6, 6/6, 2/6) | 11/18 (5/6, 6/6, 0/6) |
+| `docs/eval/summarize-holdout.jsonl`, re-based N 6/8/10, free decode (18 cases) | **counts 18/18**, R6 15/18 | counts 13/18, R6 14/18 |
 | same ruler, guarded json route (T608) | **18/18**, 3.41 s mean, zero retries | not run — it fails the route |
 | `docs/eval/heldout-50.jsonl` (parity · terms · schema) | 44/50 · **50/50** · **44/50** | 44/50 · 49/50 · 43/50 |
 | product stage, 21 book2 chapters, N=6 (T609) | **21/21 exact**, 66 s, zero retries, max R6 0.216 | `expected 10 notes, got 15`, then `got 38` |
+
+The count row is the re-based ruler (T611): arms N ∈ {6, 8, 10} and R6 graded per case. It replaces
+the N=15 arm, which no chapter can satisfy; the old 14/18 total was N=15-contaminated and is written
+off. On this ruler `w10-counts` holds the count on **every** case, and both N=6 and N=8 stay inside
+R6 (12/12); the N=10 boundary arm breaches it on 3 of 6 chapters (0.257-0.286 of body). `w8-misc`
+misses 5 counts and 4 R6 caps.
 
 The promotion is a **tag property, not a pipeline property**: `w10-counts` obeys
 `minItems = maxItems = N` and `w8-misc` ignores it, so the strict schema needs this adapter.

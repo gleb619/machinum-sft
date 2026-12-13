@@ -454,6 +454,58 @@ def test_item_count_is_skipped_without_an_expected_count(tmp_path: Path) -> None
     assert gates["schema_validity"].passed is True
 
 
+def words_reply(count: int) -> str:
+    """A reply of exactly ``count`` whitespace-separated words."""
+    return " ".join(f"note{number}" for number in range(1, count + 1))
+
+
+def test_summary_ratio_at_the_cap_passes(tmp_path: Path) -> None:
+    """R6 rejects a summary over 25 % of the chapter body; exactly 25 % is legal."""
+    row = record(
+        words_reply(25), PLAIN_PROMPT, task="summarize", body_words=100
+    )
+    gate = by_gate(run_gates(write_predictions(tmp_path, [row])))["summary_ratio"]
+    assert gate.passed is True
+    assert "0.250 of body (cap 0.25)" in gate.detail
+
+
+def test_summary_ratio_one_word_over_the_cap_fails(tmp_path: Path) -> None:
+    row = record(
+        words_reply(26), PLAIN_PROMPT, task="summarize", body_words=100
+    )
+    gate = by_gate(run_gates(write_predictions(tmp_path, [row])))["summary_ratio"]
+    assert gate.passed is False
+    assert "0.260 of body (cap 0.25)" in gate.detail
+
+
+def test_summary_ratio_is_skipped_without_body_words(tmp_path: Path) -> None:
+    """Older prediction files carry no body_words; the gate cannot grade them."""
+    row = record(words_reply(25), PLAIN_PROMPT, task="summarize")
+    _, outcomes = _evaluate_case(row, 1)
+    assert outcomes["summary_ratio"] == (None, "body_words not set")
+    gates = by_gate(run_gates(write_predictions(tmp_path, [row])))
+    assert gates["summary_ratio"].value is None
+    assert gates["schema_validity"].passed is True
+
+
+def test_summary_ratio_measures_json_notes_reply_by_its_own_words(tmp_path: Path) -> None:
+    """A `{"notes": [...]}` reply is word-counted like any other reply text, not by its items."""
+    row = record(
+        '{"notes": ["a b c"]}', PLAIN_PROMPT, task="summarize", body_words=12
+    )
+    gate = by_gate(run_gates(write_predictions(tmp_path, [row])))["summary_ratio"]
+    assert gate.passed is False
+    assert "0.333 of body (cap 0.25)" in gate.detail
+
+
+@pytest.mark.parametrize("task", ["translate", "ner", "proofread", "typofix"])
+def test_summary_ratio_is_not_scored_for_other_tasks(tmp_path: Path, task: str) -> None:
+    gold = GOLD_REPLIES.get(task, GOOD_XML)
+    row = record(gold, PLAIN_PROMPT, task=task, body_words=100)
+    gates = by_gate(run_gates(write_predictions(tmp_path, [row])))
+    assert gates["summary_ratio"].value is None
+
+
 @pytest.mark.parametrize("task", ["translate", "ner", "proofread", "typofix"])
 def test_item_count_is_not_scored_for_other_tasks(tmp_path: Path, task: str) -> None:
     gold = GOLD_REPLIES.get(task, GOOD_XML)

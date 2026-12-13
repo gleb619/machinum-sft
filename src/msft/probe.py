@@ -22,6 +22,8 @@ from msft.evaluate import run_gates
 SYSTEM_PROMPT = "Translate English prose into Russian. Reply with the translation only."
 REQUEST_TIMEOUT_S = 120
 PREDICTIONS_NAME = "probe-predictions.jsonl"
+#: Case fields the gates read from a predictions row; a dropped one silently disables its gate.
+CARRIED_FIELDS = ("expected_lines", "body_words", "task")
 
 
 def _log(message: str) -> None:
@@ -146,10 +148,9 @@ def run(
             "case": name,
             "prompt_logged": logged if isinstance(logged, str) else prompt,
         }
-        if "expected_lines" in record:
-            row["expected_lines"] = record["expected_lines"]
-        if "task" in record:
-            row["task"] = record["task"]
+        for carried in CARRIED_FIELDS:
+            if carried in record:
+                row[carried] = record[carried]
         try:
             data = _post_json(url, build_request(model, prompt, system), timeout)
             row["reply"] = _reply(data)

@@ -466,3 +466,8 @@ for the next round; the next attempt needs a bigger corpus or a task the base de
   runs them all.
 - **The box clock runs ~9 min behind the laptop's UTC**, so a heartbeat age computed from a local
   `date` reads as stale when it is seconds old. Compare `date -u` on the box before calling HEAL.
+- **A new eval gate is dead until the probe carries its input.** `msft probe` copies only the case
+  fields in `CARRIED_FIELDS` into `probe-predictions.jsonl`, so a gate reading a field it drops
+  prints `not applicable in any case` and passes on every reply (T611: `body_words` never reached
+  `summary_ratio`, 18 real replies graded nothing). Grade a ruler where the gate must fire and read
+  the gate's `value`, not its `PASS`.
