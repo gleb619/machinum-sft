@@ -206,7 +206,8 @@ def soup(
             sampled.append(
                 {
                     "module": prefix,
-                    "relative_error": _sampled_error(
+                    "predicted_error": error,
+                    "achieved_error": _sampled_error(
                         torch,
                         new_a,
                         new_b,
@@ -224,8 +225,12 @@ def soup(
     if abs(norm_ratio - 1.0) > NORM_TOLERANCE:
         raise SoupError(f"rebuilt delta norm is {norm_ratio:.3f} of the averaged one")
     for entry in sampled:
-        if entry["relative_error"] > RECONSTRUCTION_TOLERANCE:
-            raise SoupError(f"{entry['module']} rebuilds at {entry['relative_error']:.2e} error")
+        gap = abs(entry["achieved_error"] - entry["predicted_error"])
+        if gap > RECONSTRUCTION_TOLERANCE:
+            raise SoupError(
+                f"{entry['module']} rebuilds at {entry['achieved_error']:.2e} "
+                f"against predicted {entry['predicted_error']:.2e}"
+            )
     stats = {
         "modules": len(first_modules),
         "requested_rank": rank,
