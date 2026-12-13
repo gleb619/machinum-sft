@@ -277,6 +277,7 @@ def _cmd_adapters_merge(cfg: RunConfig | None, args: argparse.Namespace) -> int:
         "weights": args.weights,
         "cases": args.cases,
         "max_seq_length": int(args.max_seq_length),
+        "probe": args.probe,
     }
     if args.execute:
         result = _jsonable(_func(adapters, "run")(args.a, args.b, args.out, execute=True, **kwargs))
@@ -1337,6 +1338,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_ad_merge.add_argument(
         "--max-seq-length", dest="max_seq_length", type=int, default=4096, metavar="N"
+    )
+    p_ad_merge.add_argument(
+        "--no-probe",
+        dest="probe",
+        action="store_false",
+        help="tensor-only merge: skip the GPU forward probe, so a resident lane is no obstacle",
     )
     p_ad_merge.set_defaults(handler=_cmd_adapters_merge)
 

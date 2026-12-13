@@ -78,6 +78,15 @@ config produced a 516 MB file named `model-4b.gguf` — a wrong artifact with a 
 → Sanity check every GGUF by size: Q4_K_S is ~30 % of f16, and a 4B Q4 file is ~2.5 GB, never
 ~500 MB.
 
+**`msft adapters merge` used to need an idle GPU for a tensor-only job.** The generated script
+loaded the base model for a forward probe, so a merge beside the resident coder lane exited 1 with
+a CUDA fragmentation note (rc 2 in 8.2 s) after the arithmetic had already succeeded. `--no-probe`
+skips the probe, keeps self-check 2 (the exact-delta check on CPU tensors) and records
+`"probe": false` in `merge_meta.json`; `run` then refuses a log that carries self-checks 1/3, or
+meta that disagrees with the requested mode.
+→ Use `--no-probe` when the lane has to stay up; grade the merged adapter on the cards before
+serving it.
+
 **llama.cpp must exist at `LLAMA_CPP_DIR`.** Compose sets `LLAMA_CPP_DIR=/opt/llama.cpp`; the
 image builds `llama-quantize` and installs `requirements-convert_hf_to_gguf.txt`. Building it
 inside a running container is a temporary fix that the next recreate undoes.

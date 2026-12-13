@@ -6,12 +6,14 @@ exactly what has to hold before a 0.8B model is loaded on the box.
 
 from __future__ import annotations
 
+import ast
 import json
 import struct
 from pathlib import Path
 
 import pytest
 
+from msft import adapters
 from msft.adapters import (
     CONFIG_KEYS,
     DEFAULT_PROMPT,
@@ -418,3 +420,103 @@ def test_first_prompt_without_a_prompt_is_loud(tmp_path: Path) -> None:
         first_prompt(cases)
     with pytest.raises(MsftError):
         first_prompt(tmp_path / "absent.jsonl")
+
+
+# ------------------------------------------------------------- the tensor-only merge
+
+
+def _cuda_mention(script: str, function: str) -> bool:
+    """True when the named function of the generated script touches the CUDA runtime."""
+    tree = ast.parse(script)
+    body = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == function
+    )
+    return any(
+        isinstance(node, ast.Attribute) and node.attr == "cuda" for node in ast.walk(body)
+    )
+
+
+def test_plan_says_whether_the_cards_are_needed(tmp_path: Path) -> None:
+    first, second = pair(tmp_path)
+    out = tmp_path / "union"
+
+    assert plan(first, second, out)["forward_check"] is True
+    assert plan(first, second, out, probe=False)["forward_check"] is False
+
+
+def test_build_script_without_probe_keeps_main_off_the_cards(tmp_path: Path) -> None:
+    script = build_script(tmp_path / "a", tmp_path / "b", tmp_path / "union", probe=False)
+
+    assert "PROBE = false" in script
+    assert "probe skipped:" in script
+    assert _cuda_mention(script, "main") is False
+    assert _cuda_mention(script, "load_probe_model") is True
+    assert script.count("torch.cuda.is_available()") == 1
+    compile(script, "merge_script.py", "exec")
+
+
+def test_build_script_with_probe_still_loads_the_base_model(tmp_path: Path) -> None:
+    script = build_script(tmp_path / "a", tmp_path / "b", tmp_path / "union")
+
+    assert "PROBE = true" in script
+    assert "probe skipped:" in script
+    assert "load_probe_model(" in script
+    compile(script, "merge_script.py", "exec")
+
+
+def fake_stream(out: Path, lines: list[str], probe_recorded: bool):
+    """Stand in for the generated script: write the three artifacts, echo the given lines."""
+
+    def stream(command: list[str]) -> tuple[int, list[str]]:
+        adapter = out / "adapter"
+        adapter.mkdir(parents=True, exist_ok=True)
+        (adapter / "adapter_config.json").write_text(json.dumps({"r": 4}) + "\n")
+        (adapter / "adapter_model.safetensors").write_text("", encoding="utf-8")
+        (out / "merge_meta.json").write_text(
+            json.dumps({"probe": probe_recorded}) + "\n", encoding="utf-8"
+        )
+        return 0, list(lines)
+
+    return stream
+
+
+def test_run_without_probe_needs_only_the_arithmetic_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = pair(tmp_path)
+    out = tmp_path / "union"
+    monkeypatch.setattr(adapters, "_stream", fake_stream(out, ["self-check 2: ok"], False))
+
+    result = run(first, second, out, execute=True, probe=False)
+
+    assert result["self_checks"] == ["self-check 2: ok"]
+    assert result["forward_check"] is False
+
+
+def test_run_with_probe_refuses_a_tensor_only_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = pair(tmp_path)
+    out = tmp_path / "union"
+    monkeypatch.setattr(adapters, "_stream", fake_stream(out, ["self-check 2: ok"], True))
+
+    with pytest.raises(MsftError) as caught:
+        run(first, second, out, execute=True)
+
+    assert "self-check 1:" in str(caught.value)
+    assert "self-check 3:" in str(caught.value)
+
+
+def test_run_refuses_meta_that_disagrees_about_the_probe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = pair(tmp_path)
+    out = tmp_path / "union"
+    monkeypatch.setattr(adapters, "_stream", fake_stream(out, ["self-check 2: ok"], True))
+
+    with pytest.raises(MsftError) as caught:
+        run(first, second, out, execute=True, probe=False)
+
+    assert "merge meta says probe=True" in str(caught.value)

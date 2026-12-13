@@ -16,6 +16,10 @@ torch; the tensor step is a generated standalone script, the same convention as 
 
 ``--weights sum`` is the one ablation: same concatenation, ``alpha' = 2*alpha``, i.e.
 ``delta = delta_a + delta_b``. It answers "was the mean just too weak?".
+
+The generated script also forward-probes the merged adapter on the cards (self-checks 1 and 3).
+``--no-probe`` keeps only the exact-delta check, so a tensor merge needs neither a GPU nor an
+idle lane; self-check 2 is the arithmetic proof and it runs on CPU tensors.
 """
 
 from __future__ import annotations
@@ -357,6 +361,7 @@ def plan(
     weights: str = "mean",
     max_seq_length: int = 4096,
     cases: str | Path | None = None,
+    probe: bool = True,
 ) -> dict[str, Any]:
     """Validate the pair and describe the merge; raise `MsftError` on anything not comparable."""
     if weights not in MODES:
@@ -414,6 +419,7 @@ def plan(
         "task_type": cfg_a.get("task_type"),
         "target_modules": _ordered_set(cfg_a.get("target_modules")),
         "probe": first_prompt(cases),
+        "forward_check": probe,
         "modules": modules,
         "checks": checks,
         "notes": notes,
@@ -448,7 +454,8 @@ B_DIR = Path($B_DIR)
 OUT_DIR = Path($OUT_DIR)
 MODE = $MODE
 KEEP_KEYS = $KEEP_KEYS
-PROBE = $PROMPT
+PROBE = $PROBE
+PROMPT = $PROMPT
 BASE_FALLBACK = $BASE_FALLBACK
 MAX_SEQ_LENGTH = $MAX_SEQ
 
@@ -483,10 +490,30 @@ def split_key(key):
     return None, None
 
 
-def main():
+def load_probe_model(base, adapter):
+    """Load the base model on the cards with the merged adapter, for self-check 1."""
     if not torch.cuda.is_available():
-        return fail("no CUDA device: the merge self-check loads the base model")
+        raise SystemExit(fail("no CUDA device: the forward probe loads the base model"))
 
+    from peft import PeftModel
+    from peft import __version__ as peft_version
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(base)
+    try:
+        model = AutoModelForCausalLM.from_pretrained(
+            base, torch_dtype=torch.bfloat16, device_map={"": "cuda"}
+        )
+    except TypeError:
+        model = AutoModelForCausalLM.from_pretrained(
+            base, dtype=torch.bfloat16, device_map={"": "cuda"}
+        )
+    model = PeftModel.from_pretrained(model, str(adapter))
+    model.eval()
+    return model, tokenizer, peft_version
+
+
+def main():
     cfg_a = json.loads((A_DIR / CONFIG_NAME).read_text(encoding="utf-8"))
     cfg_b = json.loads((B_DIR / CONFIG_NAME).read_text(encoding="utf-8"))
     if cfg_a.get("r") != cfg_b.get("r") or cfg_a.get("lora_alpha") != cfg_b.get("lora_alpha"):
@@ -524,22 +551,12 @@ def main():
     if not base:
         return fail("the adapters do not name a base model, and none was passed in")
 
-    from peft import PeftModel
-    from peft import __version__ as peft_version
-    from transformers import AutoModelForCausalLM, AutoTokenizer
-
-    tokenizer = AutoTokenizer.from_pretrained(base)
-    try:
-        model = AutoModelForCausalLM.from_pretrained(
-            base, torch_dtype=torch.bfloat16, device_map={"": "cuda"}
-        )
-    except TypeError:
-        model = AutoModelForCausalLM.from_pretrained(
-            base, dtype=torch.bfloat16, device_map={"": "cuda"}
-        )
-    model = PeftModel.from_pretrained(model, str(out_adapter))
-    model.eval()
-    print(f"self-check 1: adapter reloads on {base} as {type(model).__name__}")
+    if not PROBE:
+        peft_version = None
+        print("probe skipped: --no-probe, the tensor merge is the whole job")
+    else:
+        model, tokenizer, peft_version = load_probe_model(base, out_adapter)
+        print(f"self-check 1: adapter reloads on {base} as {type(model).__name__}")
 
     scale = alpha_in / r_in
     scale_out = cfg["lora_alpha"] / cfg["r"]
@@ -555,34 +572,37 @@ def main():
         return fail(f"delta merge is not exact on {module}: {error:.3e} > {limit:.3e}")
     print(f"self-check 2: max|delta_out - {MODE}| = {error:.3e} <= {limit:.3e} on {module}")
 
-    messages = [{"role": "user", "content": PROBE}]
-    try:
-        text = tokenizer.apply_chat_template(
-            messages, add_generation_prompt=True, enable_thinking=False, tokenize=False
+    if PROBE:
+        messages = [{"role": "user", "content": PROMPT}]
+        try:
+            text = tokenizer.apply_chat_template(
+                messages, add_generation_prompt=True, enable_thinking=False, tokenize=False
+            )
+        except TypeError:
+            print("note: this tokenizer has no enable_thinking flag", file=sys.stderr)
+            text = tokenizer.apply_chat_template(
+                messages, add_generation_prompt=True, tokenize=False
+            )
+        inputs = tokenizer(
+            text, return_tensors="pt", truncation=True, max_length=MAX_SEQ_LENGTH
         )
-    except TypeError:
-        print("note: this tokenizer has no enable_thinking flag", file=sys.stderr)
-        text = tokenizer.apply_chat_template(
-            messages, add_generation_prompt=True, tokenize=False
-        )
-    inputs = tokenizer(text, return_tensors="pt", truncation=True, max_length=MAX_SEQ_LENGTH)
-    inputs = {key: value.to(model.device) for key, value in inputs.items()}
-    with torch.no_grad():
-        output = model.generate(
-            **inputs,
-            max_new_tokens=64,
-            do_sample=False,
-            output_scores=True,
-            return_dict_in_generate=True,
-        )
-    if not all(bool(torch.isfinite(score).all()) for score in output.scores):
-        return fail("generation produced non-finite logits")
-    reply = tokenizer.decode(
-        output.sequences[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True
-    ).strip()
-    if not reply:
-        return fail("the merged adapter produced an empty reply")
-    print(f"self-check 3: {len(reply)}-char reply, think: false, finite logits")
+        inputs = {key: value.to(model.device) for key, value in inputs.items()}
+        with torch.no_grad():
+            output = model.generate(
+                **inputs,
+                max_new_tokens=64,
+                do_sample=False,
+                output_scores=True,
+                return_dict_in_generate=True,
+            )
+        if not all(bool(torch.isfinite(score).all()) for score in output.scores):
+            return fail("generation produced non-finite logits")
+        reply = tokenizer.decode(
+            output.sequences[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True
+        ).strip()
+        if not reply:
+            return fail("the merged adapter produced an empty reply")
+        print(f"self-check 3: {len(reply)}-char reply, think: false, finite logits")
 
     meta = {
         "a": str(A_DIR),
@@ -607,6 +627,7 @@ def main():
             for name, keys in sorted(pairs.items())
         },
         "peft": peft_version,
+        "probe": PROBE,
         "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     (OUT_DIR / META_NAME).write_text(
@@ -630,6 +651,7 @@ def build_script(
     weights: str = "mean",
     max_seq_length: int = 4096,
     base_model: str | None = None,
+    probe: bool = True,
 ) -> str:
     """The standalone merge script, ready to save and run with any python that has torch+peft."""
     if weights not in MODES:
@@ -640,6 +662,7 @@ def build_script(
         OUT_DIR=json.dumps(str(Path(out))),
         MODE=json.dumps(weights),
         KEEP_KEYS=json.dumps(list(CONFIG_KEYS)),
+        PROBE=json.dumps(probe),
         PROMPT=json.dumps(DEFAULT_PROMPT),
         BASE_FALLBACK=json.dumps(base_model),
         MAX_SEQ=max_seq_length,
@@ -673,13 +696,18 @@ def run(
     cases: str | Path | None = None,
     max_seq_length: int = 4096,
     execute: bool = False,
+    probe: bool = True,
 ) -> dict[str, Any]:
     """Plan the merge and, with `execute`, write and run the script.
 
-    `rc=0` is not success: the script must print all three self-check lines and the three
-    artifacts must exist afterwards.
+    `rc=0` is not success: the script must print the self-check lines for this mode and the
+    three artifacts must exist afterwards. `probe=False` is the tensor-only merge: it skips the
+    base-model load, so it runs on a CPU box or beside a resident GPU lane, and it proves the
+    arithmetic with self-check 2 alone.
     """
-    result = plan(a, b, out, weights=weights, max_seq_length=max_seq_length, cases=cases)
+    result = plan(
+        a, b, out, weights=weights, max_seq_length=max_seq_length, cases=cases, probe=probe
+    )
     if not execute:
         return result
 
@@ -701,6 +729,7 @@ def run(
             weights=weights,
             max_seq_length=max_seq_length,
             base_model=result["base_model"],
+            probe=probe,
         ),
         encoding="utf-8",
     )
@@ -713,9 +742,10 @@ def run(
             f"adapter merge script exited {returncode}; read the log above, fix the cause "
             f"and re-run: {script_path}"
         )
+    required = ("self-check 1:", "self-check 2:", "self-check 3:") if probe else ("self-check 2:",)
     missing = [
         marker
-        for marker in ("self-check 1:", "self-check 2:", "self-check 3:")
+        for marker in required
         if not any(line.startswith(marker) for line in lines)
     ]
     if missing:
@@ -735,6 +765,11 @@ def run(
     if written.get("r") != 2 * int(result["r"]):
         raise MsftError(
             f"merged adapter has r={written.get('r')}; expected {2 * int(result['r'])}"
+        )
+    recorded = json.loads((out_dir / META_NAME).read_text(encoding="utf-8"))
+    if bool(recorded.get("probe")) != probe:
+        raise MsftError(
+            f"merge meta says probe={recorded.get('probe')}; this run asked for probe={probe}"
         )
 
     result["executed"] = True
