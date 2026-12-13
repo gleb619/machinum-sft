@@ -30,9 +30,13 @@ Planned: 2h
   **Checked 2026-12-13 08:20:** both `/share/machinum-sft-out/{w8,w10-counts}/adapter` carry
   `base_model_name_or_path Qwen/Qwen3.5-4B`, `r 32`, `lora_alpha 16`, the same `target_modules`
   regex and an identical `adapter_model.safetensors` size (169 907 160 B). Averageable.
-- [ ] 2. Write the soup offline, no GPU: `ΔW = B·A` per module, average 50/50, SVD-truncate to rank
+- [x] 2. Write the soup offline, no GPU: `ΔW = B·A` per module, average 50/50, SVD-truncate to rank
   32, rebuild `A`/`B`, save as a new adapter directory. Assert the rebuilt delta's Frobenius norm is
   within 10 % of the averaged delta's, and that the adapter loads through peft.
+  **Checked 2026-12-13 08:56:** `scripts/soup_adapters.py` (2.3 s, CPU, 128 modules) wrote
+  `out/w8w10-soup/adapter` — 169 907 128 B, `r 32 / alpha 32` (scale 1.0), `norm_ratio 0.99874`,
+  worst module 7.6 % (`layers.2.mlp.down_proj`), sampled rebuild error equal to its Eckart-Young
+  prediction to 5e-6, `peft.load_peft_weights` loads all 256 tensors, no NaN.
 - [ ] 3. Merge the soup adapter into the base (reuse `msft merge`'s path), quantize Q4_K_S and
   export as a new tag `machinum:4b-w8w10-soup`. Never overwrite w8 or w10.
 - [ ] 4. One GPU window: probe the soup on `docs/eval/summarize-holdout.jsonl` (18 cases) plus
