@@ -1,0 +1,55 @@
+# T604 — how the exact-count constraint reaches the product
+
+## Keywords
+
+summarize, item_count, GBNF, grammar, llama-server, ollama, JSON schema, protocol, serving, T601
+
+## Goal
+
+T601 measured an exact-count GBNF on the summarize stage: 18/18 `item_count` (N=15 6/6) against
+12/18 for the same arm unconstrained on the same server, at no wall-time cost, and the six
+over-productions truncated to the tail (constrained reply is a strict prefix, all kept notes
+verbatim). The measurement is not a shipped behaviour, because the product talks to ollama and
+`/api/chat` has no GBNF field.
+
+This row is the decision, not the measurement. Two routes, both costed by the same 18-case ruler:
+
+1. **A llama-server route for the summarize stage** — reuse T601's container shape
+   (`llama.cpp:full-cuda`, `-ngl 99`, `-np 1`, `--jinja`, `chat_template_kwargs.enable_thinking
+   false`, `grammar` per request). Serve the same GGUF blob the tag holds, so no requant.
+2. **A protocol change on the ollama path** — ask for JSON under a schema with
+   `minItems = maxItems = N`, render bullets from it. No new server, but every consumer of the
+   summarize reply changes shape and the gate set changes with it.
+
+The owner decides; the loop's job is to hand them the cost of each route.
+
+## Steps
+
+- [ ] 1. Cost route 1: what the pipeline must change to point one stage at llama-server (config keys,
+      endpoint, health check, the `think: false` equivalent), and whether a second server can hold
+      VRAM beside `vllm-coder` (a 4B Q4_K_S is 2.6 GB; count it, do not assume).
+- [ ] 2. Cost route 2: list every consumer of the summarize reply (`grep -rn` the protocol name,
+      the tools' parsers, the prompts) and the gates that would need rewriting. Quote the number of
+      files, not a qualitative "bigger".
+- [ ] 3. Price the unmeasured axis before either route ships: a coverage check that maps each note
+      to the source sentences it summarises, run on the T601 free and constrained replies. If the
+      dropped tail carried facts the kept 15 do not, the constraint is a trade and the owner needs
+      the number.
+- [ ] 4. Record the decision with its numbers in `docs/serving-decision.md` (that file already owns
+      "which server for which role"), and close the row.
+
+## Stopping number
+
+A route is chosen with (a) the pipeline diff size in files, (b) the VRAM each route adds, and (c) the
+coverage delta between the free and constrained replies. No route is adopted on `item_count` alone:
+T601 showed the gate is satisfiable by construction.
+
+## Done when
+
+`docs/serving-decision.md` names the route, the measurement from step 3 exists, and the row is
+closed with the owner's answer or an explicit "not now" with the reason.
+
+## Rules
+
+No GPU work in this row until step 3; steps 1-2 are reading and grepping. Lane restored after any
+window. No commit from a delegated run; the loop reviews and commits.
