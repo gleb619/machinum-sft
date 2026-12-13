@@ -1,4 +1,4 @@
-# T593 — supervise the requested note count, not only `exactly 10`
+# T594 — supervise the requested note count, not only `exactly 10`
 
 ## Keywords
 
@@ -34,18 +34,18 @@ Planned: 2h
 
 ## Steps
 
-1. Pick the teacher and prove its own count adherence first: two held-out passages at N=6 and N=15,
-   four requests, count the bullets. A teacher that misses its own instruction cannot supply
-   targets; refute the row at this step rather than after a corpus build.
-2. Rebuild the summarize rows at N in {6, 10, 15} from the same teacher prompt: 21 chapter windows
-   x 3 counts = 63 rows, each target a real reply, never invented. Keep the existing N=10 rows as
-   they are so the arm changes one variable (count spread), not the prose.
-3. Rebuild the corpus (`exclude_context_markers` unchanged, typofix stride 92) and assert the
-   count distribution is `{6: 21, 10: 21, 15: 21}` and that every target's bullet count equals its
-   prompt's requested count.
-4. Train, merge, quantize to Q4_K_S, export as a new tag `machinum:4b-w10-counts`. Never overwrite
-   `machinum:4b-w8-misc`, the incumbent.
-5. Grade on `docs/eval/summarize-holdout.jsonl` with the product summarize system prompt
+- [x] 1. Pick the teacher and prove its own count adherence first: two held-out passages at N=6 and N=15,
+  four requests, count the bullets. A teacher that misses its own instruction cannot supply
+  targets; refute the row at this step rather than after a corpus build.
+- [x] 2. Rebuild the summarize rows at N in {6, 10, 15} from the same teacher prompt: 21 chapter windows
+  x 3 counts = 63 rows, each target a real reply, never invented. Keep the existing N=10 rows as
+  they are so the arm changes one variable (count spread), not the prose.
+- [x] 3. Rebuild the corpus (`exclude_context_markers` unchanged, typofix stride 92) and assert the
+  count distribution is `{6: 21, 10: 21, 15: 21}` and that every target's bullet count equals its
+  prompt's requested count.
+- [x] 4. Train, merge, quantize to Q4_K_S, export as a new tag `machinum:4b-w10-counts`. Never overwrite
+  `machinum:4b-w8-misc`, the incumbent.
+- [ ] 5. Grade on `docs/eval/summarize-holdout.jsonl` with the product summarize system prompt
    (`out/weekend/W4/cases/summarize.system.json`), plus `docs/eval/heldout-50.jsonl` so the
    format rulers do not regress.
 
@@ -106,3 +106,20 @@ count exactly on every count, so no training target lost its shape. Train
 (34 / 2 MiB free per card) and merge `merge-20261212T125218Z-cd74` queued behind it.
 Quantize cannot run in the worker (no `/opt/llama.cpp`, T584), so it runs as
 `ghcr.io/ggml-org/llama.cpp:full-cuda` on the host, the route the w9-tf92 export used.
+
+**Steps 4-5 (quantize, export, grade) — measured 2026-12-13.** Quantize and export on the host
+(`out/w10-counts/finish.sh`, `ghcr.io/ggml-org/llama.cpp:full-cuda`, 71 s): Q4_K_S
+`2 635 701 120 B`, tag `machinum:4b-w10-counts` (`592b9c637021`, `template source
+gguf_chat_template`). One GPU window, both arms, same system prompt and flags, temp 0, `think:
+false`:
+
+| arm | N=6 | N=10 | N=15 | item_count | schema_validity | heldout-50 parity / terms / schema |
+| --- | --- | --- | --- | --- | --- | --- |
+| `machinum:4b-w10-counts` | 6/6 | 6/6 | 2/6 | 14/18 | 14/18 | 44/50 · 50/50 · 44/50 |
+| `machinum:4b-w8-misc` | 5/6 | 6/6 | 0/6 | 11/18 | 11/18 | 44/50 · 49/50 · 43/50 |
+
+Stopping number `>= 15/18 with N=15 >= 4/6` is **missed** (14/18, 2/6), so the incumbent stays
+served and this arm is recorded as measured — but it dominates w8 on every axis measured and its
+`heldout-50` failures are a subset of w8's. Residual at N=15: replies of `15, 16, 15, 22, 16, 20`
+for `exactly 15`, worst on the chapters with the most material, so the remaining lever is
+decode-time, not another corpus round. Row closed; constraint filed as T601.
