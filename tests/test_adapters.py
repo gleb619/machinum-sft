@@ -362,6 +362,15 @@ def test_plan_notes_dropped_config_keys(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------- the script
 
 
+def test_build_script_constants_are_python_literals(tmp_path: Path) -> None:
+    script = build_script(tmp_path / "a", tmp_path / "b", tmp_path / "union", probe=False)
+
+    assert script_constant(script, "MODE") == "mean"
+    assert script_constant(script, "KEEP_KEYS") == list(CONFIG_KEYS)
+    assert script_constant(script, "MAX_SEQ_LENGTH") == 4096
+    assert script_constant(script, "BASE_FALLBACK") is None
+
+
 def test_build_script_embeds_the_paths_and_the_self_checks(tmp_path: Path) -> None:
     script = build_script(tmp_path / "a", tmp_path / "b", tmp_path / "union")
     assert str(tmp_path / "a") in script
@@ -446,10 +455,21 @@ def test_plan_says_whether_the_cards_are_needed(tmp_path: Path) -> None:
     assert plan(first, second, out, probe=False)["forward_check"] is False
 
 
+def script_constant(script: str, name: str):
+    """The literal a generated module assigns to `name`, read without importing torch."""
+    tree = ast.parse(script)
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == name for target in node.targets
+        ):
+            return ast.literal_eval(node.value)
+    raise AssertionError(f"{name} is not assigned in the generated script")
+
+
 def test_build_script_without_probe_keeps_main_off_the_cards(tmp_path: Path) -> None:
     script = build_script(tmp_path / "a", tmp_path / "b", tmp_path / "union", probe=False)
 
-    assert "PROBE = false" in script
+    assert script_constant(script, "PROBE") is False
     assert "probe skipped:" in script
     assert _cuda_mention(script, "main") is False
     assert _cuda_mention(script, "load_probe_model") is True
@@ -460,7 +480,7 @@ def test_build_script_without_probe_keeps_main_off_the_cards(tmp_path: Path) -> 
 def test_build_script_with_probe_still_loads_the_base_model(tmp_path: Path) -> None:
     script = build_script(tmp_path / "a", tmp_path / "b", tmp_path / "union")
 
-    assert "PROBE = true" in script
+    assert script_constant(script, "PROBE") is True
     assert "probe skipped:" in script
     assert "load_probe_model(" in script
     compile(script, "merge_script.py", "exec")

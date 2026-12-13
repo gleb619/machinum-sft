@@ -662,9 +662,9 @@ def build_script(
         OUT_DIR=json.dumps(str(Path(out))),
         MODE=json.dumps(weights),
         KEEP_KEYS=json.dumps(list(CONFIG_KEYS)),
-        PROBE=json.dumps(probe),
-        PROMPT=json.dumps(DEFAULT_PROMPT),
-        BASE_FALLBACK=json.dumps(base_model),
+        PROBE=repr(bool(probe)),
+        PROMPT=repr(str(DEFAULT_PROMPT)),
+        BASE_FALLBACK=repr(base_model),
         MAX_SEQ=max_seq_length,
     )
 
