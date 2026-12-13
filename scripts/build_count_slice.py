@@ -9,9 +9,9 @@
 
 `--base` rows keep their `messages` byte-identical and only gain `requested_items`. Each `--count`
 argument is `<items>:<path>`, one teacher export per count: its rows carry one row per prompt, so
-each is repeated `--repeats` times to match the base slice's copies per prompt. The count is given
-explicitly because the teacher export's triples file keeps only `messages`; the row then carries the
-count its target was written for. Exits non-zero unless each source covers the same number of
+each is repeated `--repeats` times to match the base slice's copies per prompt. The count is stated
+here as well: a source that already declares `requested_items` must agree with it, and a source that
+does not still lands on the right count. Exits non-zero unless each source covers the same number of
 distinct prompts and every assistant target carries exactly its requested number of `- ` bullets.
 """
 

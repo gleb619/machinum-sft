@@ -12,6 +12,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts" / "export_protocol_triples.py"
+SLICE_SCRIPT = REPO / "scripts" / "build_count_slice.py"
 TL254 = Path(
     "/home/boris/WORKSPACE/machinum-pipeline/packages/tools/dist/modification/sft-triples.js"
 )
@@ -29,6 +30,15 @@ def load_module():
     return module
 
 
+def load_slice_module():
+    """Import `scripts/build_count_slice.py` by path for the rebuild check."""
+    spec = importlib.util.spec_from_file_location("build_count_slice", SLICE_SCRIPT)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 @pytest.fixture
 def prompts(tmp_path: Path) -> Path:
     """A miniature prompt set with distinct blocks and both slot kinds."""
@@ -40,6 +50,24 @@ def prompts(tmp_path: Path) -> Path:
         "summary.output.bullets.md": "BULLET CONTRACT",
         "summary.user.md": "Give {{count}} notes.\n<context>\n{{text}}\n</context>\n"
         "count={{count}}",
+        "glossary.system.md": "GLOSSARY SYSTEM",
+        "glossary.user.md": "known={{known}} candidates={{candidates}} text={{text}}",
+    }
+    for name, body in files.items():
+        (root / name).write_text(body, encoding="utf-8")
+    return root
+
+
+@pytest.fixture
+def counted_prompts(tmp_path: Path) -> Path:
+    """A prompt set whose user block states the count a rebuild normalises away."""
+    root = tmp_path / "counted-prompts"
+    root.mkdir()
+    files = {
+        "summary.system.md": "SUMMARY SYSTEM",
+        "llm.format.plain.md": "PLAIN FORMAT",
+        "summary.output.bullets.md": "BULLET CONTRACT",
+        "summary.user.md": "Write exactly {{count}} notes.\n<context>\n{{text}}\n</context>",
         "glossary.system.md": "GLOSSARY SYSTEM",
         "glossary.user.md": "known={{known}} candidates={{candidates}} text={{text}}",
     }
@@ -213,7 +241,8 @@ def test_one_messages_line_per_accepted_item(tmp_path: Path, prompts: Path) -> N
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
     assert len(rows) == 2
     for row in rows:
-        assert set(row) == {"messages"}
+        assert set(row) == {"messages", "requested_items"}
+        assert row["requested_items"] == 10
         assert [turn["role"] for turn in row["messages"]] == ["system", "user", "assistant"]
         assert row["messages"][-1]["content"]
         assert row["messages"][-1]["content"] != row["messages"][-2]["content"]
@@ -322,3 +351,132 @@ def test_one_triples_file_with_two_protocols_is_refused(tmp_path: Path) -> None:
         ]
     )
     assert rc == 2
+
+
+@pytest.mark.skipif(NODE is None or not TL254.is_file(), reason="node v22 and TL254 are needed")
+def test_summarize_triple_carries_the_requested_count(tmp_path: Path, prompts: Path) -> None:
+    """A `--note-count 15` summarize triple carries 15 and keeps TL254's `messages` bytes."""
+    module = load_module()
+    chapters_dir = tmp_path / "chapters"
+    chapters_dir.mkdir()
+    (chapters_dir / "chapter-1.en.md").write_text("chapter-1 body", encoding="utf-8")
+    fifteen = "\n".join(f"- fact {index}" for index in range(1, 16))
+
+    def fake_chat(endpoint, teacher, system, user, timeout):
+        return fifteen
+
+    data_root = tmp_path / "data"
+    result = module.export_protocol(
+        "summary",
+        module.parse_chapters(chapters_dir),
+        prompts,
+        "http://example.invalid:1",
+        "fake:tag",
+        0,
+        tmp_path / "out",
+        TL254,
+        data_root,
+        sleep=0,
+        min_records=1,
+        chat=fake_chat,
+        note_count=15,
+    )
+    assert result["ok"], result
+
+    path = data_root / "summaries-v1" / "summaries.jsonl"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line)["requested_items"] for line in lines] == [15]
+
+    tl254_lines, _stats = module.run_tl254(raw_path(tmp_path), TL254)
+    assert lines[0] == tl254_lines[0][:-1] + ',"requested_items":15}'
+
+
+def test_triple_without_a_declared_count_gains_no_key() -> None:
+    """A record with no `requested_items` keeps its line byte-identical and gains no key."""
+    module = load_module()
+    line = json.dumps(
+        {
+            "messages": [
+                {"role": "user", "content": "question"},
+                {"role": "assistant", "content": "answer"},
+            ]
+        },
+        separators=(",", ":"),
+    )
+    records = [{"system": "SUMMARY SYSTEM", "user": "question", "reply": "answer"}]
+
+    carried = module.carry_requested_items([line], records, "summary")
+    assert carried == [line]
+    assert set(json.loads(carried[0])) == {"messages"}
+    assert "requested_items" not in carried[0]
+
+
+def test_ner_triples_never_gain_a_count() -> None:
+    module = load_module()
+    line = '{"messages":[{"role":"user","content":"q"},{"role":"assistant","content":"a"}]}'
+    assert module.carry_requested_items([line], [{"requested_items": 10}], "ner") == [line]
+
+
+@pytest.mark.skipif(NODE is None or not TL254.is_file(), reason="node v22 and TL254 are needed")
+def test_rebuilding_from_triples_keeps_bullets_equal_to_the_count(
+    tmp_path: Path, counted_prompts: Path
+) -> None:
+    """A corpus rebuilt from the triples carries the declared count and refuses a short target."""
+    module = load_module()
+    slice_module = load_slice_module()
+    chapters_dir = tmp_path / "chapters"
+    chapters_dir.mkdir()
+    (chapters_dir / "chapter-1.en.md").write_text("chapter-1 body", encoding="utf-8")
+    fifteen = "\n".join(f"- fact {index}" for index in range(1, 16))
+
+    def fake_chat(endpoint, teacher, system, user, timeout):
+        return fifteen
+
+    target = tmp_path / "count15.jsonl"
+    module.export_protocol(
+        "summary",
+        module.parse_chapters(chapters_dir),
+        counted_prompts,
+        "http://example.invalid:1",
+        "fake:tag",
+        0,
+        tmp_path / "out",
+        TL254,
+        tmp_path / "data",
+        sleep=0,
+        min_records=1,
+        chat=fake_chat,
+        note_count=15,
+        triples_out=target,
+    )
+    triples = [json.loads(line) for line in target.read_text(encoding="utf-8").splitlines()]
+    assert [row["requested_items"] for row in triples] == [15]
+
+    system, user = module.build_prompts("summary", counted_prompts, "chapter-1 body", note_count=10)
+    base_rows = [
+        {
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+                {
+                    "role": "assistant",
+                    "content": "\n".join(f"- fact {index}" for index in range(1, 11)),
+                },
+            ]
+        }
+    ]
+    rebuilt, accounting = slice_module.build_slice(base_rows, [(15, "count15", triples)], repeats=1)
+    assert accounting["distribution"] == {10: 1, 15: 1}
+    for row in rebuilt:
+        bullets = slice_module.bullet_lines(row["messages"][2]["content"])
+        assert len(bullets) == row["requested_items"]
+
+    short = {
+        "messages": [
+            *triples[0]["messages"][:2],
+            {"role": "assistant", "content": "\n".join(fifteen.splitlines()[:12])},
+        ],
+        "requested_items": 15,
+    }
+    with pytest.raises(ValueError, match="requests 15 items and carries 12 bullets"):
+        slice_module.build_slice(base_rows, [(15, "count15", [short])], repeats=1)

@@ -13,7 +13,9 @@ Plan by default; add `--execute` to send the requests:
 
 Raw exchanges land in `out/export/<protocol>/raw.jsonl`; the normalised triples land in
 `data/summaries-v1/summaries.jsonl` and `data/ner-v1/ner.jsonl`. `--triples-out` redirects the
-triples to a file or a directory so a second count slice never overwrites the first.
+triples to a file or a directory so a second count slice never overwrites the first. Every
+summarize triple also carries the `requested_items` its raw record declares, so a corpus rebuilt
+from triples can check count adherence; a record without the field gains no key.
 
 The endpoint is resolved like the rest of the repo resolves the box, and the host is never
 printed: display always uses `$MSFT_ENDPOINT`.
@@ -299,6 +301,31 @@ def run_tl254(raw_path: Path, tl254: Path) -> tuple[list[str], dict[str, Any]]:
     return lines, stats
 
 
+def triple_with_requested_items(line: str, count: int) -> str:
+    """The triple line plus `requested_items`; the `messages` bytes stay as TL254 wrote them."""
+    triple = json.loads(line)
+    compact = json.dumps(triple, ensure_ascii=False, separators=(",", ":"))
+    if compact != line:
+        raise ValueError(f"TL254 triple is not compact JSON: {line[:80]!r}")
+    carried = {**triple, "requested_items": count}
+    return json.dumps(carried, ensure_ascii=False, separators=(",", ":"))
+
+
+def carry_requested_items(
+    lines: list[str], records: list[dict[str, Any]], protocol: str
+) -> list[str]:
+    """Summarize triples gain the count their raw record declares; other protocols pass through."""
+    if protocol != "summary":
+        return lines
+    if len(lines) != len(records):
+        raise ValueError(f"{len(lines)} triples for {len(records)} raw records")
+    carried: list[str] = []
+    for line, record in zip(lines, records, strict=True):
+        count = record.get("requested_items")
+        carried.append(line if count is None else triple_with_requested_items(line, count))
+    return carried
+
+
 # --- export --------------------------------------------------------------
 
 
@@ -418,11 +445,12 @@ def export_protocol(
             f"partial dataset not written to {triples_path}"
         )
     else:
-        write_atomic(triples_path, "".join(line + "\n" for line in lines))
+        triples = carry_requested_items(lines, raw_records, protocol)
+        write_atomic(triples_path, "".join(line + "\n" for line in triples))
         result["triples"] = triples_path
-        result["lines"] = len(lines)
+        result["lines"] = len(triples)
         result["ok"] = not failed
-        print(f"wrote {triples_path} lines={len(lines)}")
+        print(f"wrote {triples_path} lines={len(triples)}")
 
     result["seconds"] = time.monotonic() - started
     return result
