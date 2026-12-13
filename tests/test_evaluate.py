@@ -402,6 +402,42 @@ def test_summarize_numbered_items_are_counted(tmp_path: Path) -> None:
     assert "3 item(s)" in gates["item_count"].detail
 
 
+def test_summarize_json_notes_are_counted(tmp_path: Path) -> None:
+    """The guarded json route answers `{"notes": [...]}`; item_count must read that shape."""
+    reply = '{"notes": ["first", "second", "third"]}'
+    row = record(reply, PLAIN_PROMPT, task="summarize", expected_lines=3)
+    gates = by_gate(run_gates(write_predictions(tmp_path, [row])))
+    assert gates["item_count"].passed is True
+    assert "3 item(s)" in gates["item_count"].detail
+
+
+def test_summarize_fenced_json_notes_are_counted(tmp_path: Path) -> None:
+    """A fenced json reply is the same shape to the tool's validator, so it counts."""
+    reply = '```json\n{"notes": ["first", "second"]}\n```'
+    row = record(reply, PLAIN_PROMPT, task="summarize", expected_lines=2)
+    gates = by_gate(run_gates(write_predictions(tmp_path, [row])))
+    assert gates["item_count"].passed is True
+    assert "2 item(s)" in gates["item_count"].detail
+
+
+def test_summarize_json_notes_over_run_fails_item_count(tmp_path: Path) -> None:
+    """A json reply with 16 notes for 'exactly 10' fails the same way a bullet over-run does."""
+    reply = json.dumps({"notes": [f"note {number}" for number in range(1, 17)]})
+    row = record(reply, PLAIN_PROMPT, task="summarize", expected_lines=10)
+    gates = by_gate(run_gates(write_predictions(tmp_path, [row])))
+    assert gates["item_count"].passed is False
+    assert "expected 10 item(s), got 16" in gates["item_count"].detail
+
+
+def test_summarize_json_without_a_notes_array_counts_bullets(tmp_path: Path) -> None:
+    """Any other reply keeps the bullet path; a json object with no notes array has 0 items."""
+    reply = '{"other": ["first", "second"]}'
+    row = record(reply, PLAIN_PROMPT, task="summarize", expected_lines=2)
+    gates = by_gate(run_gates(write_predictions(tmp_path, [row])))
+    assert gates["item_count"].passed is False
+    assert "got 0" in gates["item_count"].detail
+
+
 def test_summarize_without_items_fails_item_count(tmp_path: Path) -> None:
     """A paragraph where the prompt asked for a bullet list has zero items, not N."""
     row = record("A short paragraph.", PLAIN_PROMPT, task="summarize", expected_lines=10)

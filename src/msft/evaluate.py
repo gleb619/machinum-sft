@@ -214,6 +214,27 @@ def _check_line_parity(reply: str, expected: Any) -> Outcome:
     return True, f"{got} line(s)"
 
 
+def _without_code_fence(text: str) -> str:
+    """Drop a surrounding ``` fence, the shape both summary reply formats may arrive in."""
+    lines = text.strip().splitlines()
+    fenced = len(lines) >= 2 and lines[0].startswith("```") and lines[-1].strip() == "```"
+    return "\n".join(lines[1:-1]) if fenced else text.strip()
+
+
+def _json_note_count(reply: str) -> int | None:
+    """Count the notes of a `{"notes": [...]}` reply, or None when the reply is another shape."""
+    try:
+        parsed = json.loads(_without_code_fence(reply))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    notes = parsed.get("notes")
+    if not isinstance(notes, list):
+        return None
+    return len(notes)
+
+
 def _check_item_count(reply: str, expected: Any) -> Outcome:
     """Count a summarize reply's list items against the expected note count.
 
@@ -221,6 +242,9 @@ def _check_item_count(reply: str, expected: Any) -> Outcome:
     ``expected_lines`` is the note count for this task. Neither ``line_parity`` (not scored
     for summarize) nor ``no_chatter`` sees a list of the right shape that is twice as long:
     W6's ``w4-summarize-val-1`` answered 19 items for "exactly 10" and still passed.
+
+    The guarded json route answers ``{"notes": [...]}`` instead of bullets, so a reply of that
+    shape is counted by its array length; every other reply keeps the bullet count.
     """
     if expected is None:
         return None, "expected_lines not set"
@@ -228,10 +252,12 @@ def _check_item_count(reply: str, expected: Any) -> Outcome:
         return False, f"expected_lines is not an integer: {expected!r}"
     want = expected
     stripped, _ = _split_terms(reply)
-    items = [line for line in stripped.splitlines() if _ITEM_RE.match(line.strip())]
-    if len(items) != want:
-        return False, f"expected {want} item(s), got {len(items)}"
-    return True, f"{len(items)} item(s)"
+    counted = _json_note_count(stripped)
+    if counted is None:
+        counted = len([line for line in stripped.splitlines() if _ITEM_RE.match(line.strip())])
+    if counted != want:
+        return False, f"expected {want} item(s), got {counted}"
+    return True, f"{counted} item(s)"
 
 
 def _check_terms(reply: str) -> Outcome:
