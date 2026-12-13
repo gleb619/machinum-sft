@@ -22,8 +22,23 @@ Planned: 1h
 
 ## Result (2026-12-13) — the grammar works, the bar is met, the ruler cannot price it
 
-Steps 1–3 done. Step 4 (a `heldout-50` arm) is not needed to read this result: the grammar is
-attached per request in the summarize branch only, so nothing reaches another protocol.
+Steps 1–4 done. Step 4's control: `out/ruler/t601-heldout50.py`, w10 Q4_K_S on `llama-server`,
+constraint off, `docs/eval/heldout-50.jsonl` (all 50 booked translate cases), product translate
+system prompt, temperature 0, `enable_thinking: false`, mean wall **3.3 s** over 50 requests,
+`reasoning_chars 0` on all of them:
+
+| gate | llama-server, constraint off | ollama 06:55 |
+| --- | --- | --- |
+| `no_chatter` | 50/50 | 50/50 |
+| `line_parity` | **43/50** | 44/50 |
+| `terms_block` | 50/50 | 50/50 |
+| `schema_validity` | **43/50** | 44/50 |
+
+The llama-server arm adds exactly one failure, `book2-c4-1`: it merged the case's two source lines
+into one, the same server-sensitivity shape the summarize ruler showed (14/18 ollama, 12/18
+llama-server). So a llama-server summarize route costs ~1 translate case on this ruler, not a
+protocol change — and the constraint itself is attached per request in the summarize branch only,
+so nothing on this path can see a grammar.
 
 **Mechanism.** The product has no decode constraint today (`grep -rn grammar src` → nothing but
 material's URL comments) and ollama's `/api/chat` has no GBNF field at all. `llama-server` does:
@@ -90,9 +105,8 @@ sampler, which is the one property the unconstrained arm lacks.
   `msft.evaluate._evaluate_case` (`item_count`). Record the wall time beside the unconstrained arm
   from the same day.
 - [x] 4. Grade the same arm on `docs/eval/heldout-50.jsonl` with the constraint off, so a constraint
-  that leaks into the other protocols is visible. (Not run: the grammar is attached only in the
-  summarize branch, so no other protocol can see it. A llama-server `heldout-50` baseline is still
-  the missing control if this ever ships — T604.)
+  that leaks into the other protocols is visible. Done: `out/ruler/t601-heldout50.py`, 43/50 parity,
+  50/50 terms, 50/50 no_chatter, one merged line more than the ollama arm (`book2-c4-1`).
 
 ## Stopping number
 

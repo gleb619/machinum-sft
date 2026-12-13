@@ -24,9 +24,12 @@ Planned: 2h
 
 ## Steps
 
-- [ ] 1. Locate both deltas on the box: `out/w8/adapter` and `out/w10-counts/adapter`
+- [x] 1. Locate both deltas on the box: `out/w8/adapter` and `out/w10-counts/adapter`
   (`adapter_config.json` for rank/target modules), and assert both share one base revision and one
   rank. A pair with different target modules is not averageable — stop there and say so.
+  **Checked 2026-12-13 08:20:** both `/share/machinum-sft-out/{w8,w10-counts}/adapter` carry
+  `base_model_name_or_path Qwen/Qwen3.5-4B`, `r 32`, `lora_alpha 16`, the same `target_modules`
+  regex and an identical `adapter_model.safetensors` size (169 907 160 B). Averageable.
 - [ ] 2. Write the soup offline, no GPU: `ΔW = B·A` per module, average 50/50, SVD-truncate to rank
   32, rebuild `A`/`B`, save as a new adapter directory. Assert the rebuilt delta's Frobenius norm is
   within 10 % of the averaged delta's, and that the adapter loads through peft.
