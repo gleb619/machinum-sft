@@ -33,7 +33,7 @@ Planned: 2h
 - [x] 2. Write the soup offline, no GPU: `ΔW = B·A` per module, average 50/50, SVD-truncate to rank
   32, rebuild `A`/`B`, save as a new adapter directory. Assert the rebuilt delta's Frobenius norm is
   within 10 % of the averaged delta's, and that the adapter loads through peft.
-  **Checked 2026-12-13 08:56:** `scripts/soup_adapters.py` (2.3 s, CPU, 128 modules) wrote
+  **Checked 2026-12-13 08:45:** `scripts/soup_adapters.py` (2.3 s, CPU, 128 modules) wrote
   `out/w8w10-soup/adapter` — 169 907 128 B, `r 32 / alpha 32` (scale 1.0), `norm_ratio 0.99874`,
   worst module 7.6 % (`layers.2.mlp.down_proj`), sampled rebuild error equal to its Eckart-Young
   prediction to 5e-6, `peft.load_peft_weights` loads all 256 tensors, no NaN.
