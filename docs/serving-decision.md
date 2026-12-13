@@ -501,3 +501,34 @@ with `MT_OLLAMA_URL=http://127.0.0.1:7870/v1`, `MT_OLLAMA_MODEL=gemma-heretic`,
   then adopt the winner in the sample's tracked `translate.body.blockLines` only if the gate and the
   audit stay green at that size.
 - A parallel corpus of >=50k pairs exists -> the translator becomes trainable and this decision reopens.
+
+## The exact-count constraint (T604, 2026-12-13)
+
+T601 measured an exact-count GBNF on the summarize stage: `item_count` 18/18 against 12/18 free on
+the same llama-server, no wall-time cost. The product talks to ollama, whose chat API has no grammar
+field, so the constraint needs a route. Both routes cost **three files** in `machinum-pipeline`;
+they differ in what they need from the box.
+
+| route | server | downtime | unmeasured premise |
+| --- | --- | --- | --- |
+| 1 per-request `grammar` | llama-server container beside the misc tags | yes: a 4B server **OOMs beside `vllm-coder`** | none |
+| 2 `response_format` JSON schema | none (ollama) | none | ollama `/v1` honours schema `minItems`/`maxItems` |
+
+Route 1 touches `LlmRequest.grammar` (`llm-client.ts`), `buildParams` (`llm-sdk-transports.ts`) and
+the summary tool, which builds the GBNF from `count`. Route 2 touches the same two transport files
+and the summary parser, which renders the `- ` bullets back from the JSON array.
+
+Route 1's VRAM cost is measured, not assumed: with the lane resident at 14 326 / 14 294 MiB of
+16 380, the 4B Q4_K_S server splits its weights but cannot allocate a 112 MiB compute buffer
+(`cudaMalloc failed: out of memory`), so the stage would cost a stop and restore of the coder lane on
+every run. Route 2 keeps the reply's outward shape — the `- ` bullet block — so `book-outputs.ts`,
+the translation prompt slot and the SFT gates (`protocols.py` `item_count`, `evaluate.py`) keep
+their input contract.
+
+**What the constraint costs on content.** On the saved T601 replies, 6 of 18 cases over-produced and
+the constraint dropped 22 notes; all 22 carry content words the kept notes do not, and in the two
+largest tails the dropped notes are the chapter's resolution (`sum-hold-ch16-c` loses "Cormac is
+dead"). Exact count is bought by truncating the ending on the longest chapters.
+
+The decision (route 1 or 2) is the owner's; the numbers above are what it is priced with.
+

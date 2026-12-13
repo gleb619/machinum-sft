@@ -23,18 +23,32 @@ This row is the decision, not the measurement. Two routes, both costed by the sa
 
 The owner decides; the loop's job is to hand them the cost of each route.
 
+## Time
+
+Planned: 1h
+
+Steps 1-3 spent 32 min (2026-12-13 10:13-10:45); step 4 waits on the owner.
+
 ## Steps
 
-- [ ] 1. Cost route 1: what the pipeline must change to point one stage at llama-server (config keys,
+- [x] 1. Cost route 1: what the pipeline must change to point one stage at llama-server (config keys,
       endpoint, health check, the `think: false` equivalent), and whether a second server can hold
       VRAM beside `vllm-coder` (a 4B Q4_K_S is 2.6 GB; count it, do not assume).
-- [ ] 2. Cost route 2: list every consumer of the summarize reply (`grep -rn` the protocol name,
+      **3 files** (`llm-client.ts`, `llm-sdk-transports.ts`, the summary tool); no new provider code.
+      Co-residency **fails**: with the lane at 14 326 / 14 294 MiB the server dies in 2 s on
+      `cudaMalloc failed` for a 112 MiB compute buffer (`out/weekend/T604/co-residency.py`).
+- [x] 2. Cost route 2: list every consumer of the summarize reply (`grep -rn` the protocol name,
       the tools' parsers, the prompts) and the gates that would need rewriting. Quote the number of
       files, not a qualitative "bigger".
-- [ ] 3. Price the unmeasured axis before either route ships: a coverage check that maps each note
+      **3 files**, no server change, no downtime — provided the parser renders the `- ` bullets back
+      from the JSON, which leaves `book-outputs.ts`, the prompt slot and the gates untouched.
+- [x] 3. Price the unmeasured axis before either route ships: a coverage check that maps each note
       to the source sentences it summarises, run on the T601 free and constrained replies. If the
       dropped tail carried facts the kept 15 do not, the constraint is a trade and the owner needs
       the number.
+      **6 of 18 cases over-produced; 22 notes dropped; 22/22 carry content the kept notes lack.**
+      In `sum-hold-ch16-c` and `sum-hold-ch04-c` the dropped notes are the chapter's resolution.
+      `out/ruler/t604-coverage.py`.
 - [ ] 4. Record the decision with its numbers in `docs/serving-decision.md` (that file already owns
       "which server for which role"), and close the row.
 

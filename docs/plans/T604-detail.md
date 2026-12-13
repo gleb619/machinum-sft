@@ -1,1 +1,1 @@
-T601 measured 18/18 vs 12/18 free on llama-server; ollama has no GBNF, so the route (llama-server stage vs JSON-schema protocol) is an owner decision
+steps 1-3 costed 2026-12-13: route 1 = 3 mt files + a 4B llama-server OOMs beside the lane (cudaMalloc 112 MiB at 14 326/14 294 MiB); route 2 = 3 files, no downtime, one unmeasured premise (ollama /v1 json_schema minItems); coverage: 6 over-producing cases, 22 dropped notes, 22/22 with content the kept notes lack, ch16-c loses the chapter resolution; owner picks the route
