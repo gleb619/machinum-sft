@@ -142,7 +142,7 @@ def test_self_check_proves_the_rebuild(tmp_path: Path) -> None:
     pytest.importorskip("torch")
     report = soup_adapters.self_check()
     assert report["single_delta_error"] <= soup_adapters.RECONSTRUCTION_TOLERANCE
-    assert report["averaged_delta_error"] <= soup_adapters.RECONSTRUCTION_TOLERANCE
+    assert report["gap"] <= soup_adapters.RECONSTRUCTION_TOLERANCE
 
 
 def test_identical_adapters_soup_to_themselves(tmp_path: Path) -> None:

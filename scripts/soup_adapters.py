@@ -306,7 +306,7 @@ def write_adapter(
 
 
 def self_check() -> dict[str, Any]:
-    """Numeric proof the QR/SVD rebuild is exact for one delta and near-exact for an average."""
+    """Prove a duplicated delta rebuilds exactly and an averaged one is Eckart-Young optimal."""
     import torch
 
     torch.manual_seed(0)
@@ -317,15 +317,22 @@ def self_check() -> dict[str, Any]:
     single = _relative_delta_error(new_a, new_b, first_b @ first_a)
     second_a = torch.randn(rank, in_features)
     second_b = torch.randn(out_features, rank)
-    new_a, new_b, singular, error = soup_module(first_a, first_b, second_a, second_b, 1.0, target)
+    new_a, new_b, singular, predicted = soup_module(
+        first_a, first_b, second_a, second_b, 1.0, target
+    )
     expected = 0.5 * (first_b @ first_a + second_b @ second_a)
-    averaged = _relative_delta_error(new_a, new_b, expected)
-    if single > RECONSTRUCTION_TOLERANCE or averaged > RECONSTRUCTION_TOLERANCE:
-        raise SoupError(f"self-check failed: single {single:.2e}, averaged {averaged:.2e}")
+    achieved = _relative_delta_error(new_a, new_b, expected)
+    gap = abs(achieved - predicted)
+    if single > RECONSTRUCTION_TOLERANCE or gap > RECONSTRUCTION_TOLERANCE:
+        raise SoupError(
+            f"self-check failed: single {single:.2e}, achieved {achieved:.2e} "
+            f"against predicted {predicted:.2e}"
+        )
     return {
         "single_delta_error": single,
-        "averaged_delta_error": averaged,
-        "truncation_error": error,
+        "predicted_truncation_error": predicted,
+        "achieved_truncation_error": achieved,
+        "gap": gap,
         "singular_values": int(singular.numel()),
         "kept": target,
     }
