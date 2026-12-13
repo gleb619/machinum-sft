@@ -530,5 +530,35 @@ the constraint dropped 22 notes; all 22 carry content words the kept notes do no
 largest tails the dropped notes are the chapter's resolution (`sum-hold-ch16-c` loses "Cormac is
 dead"). Exact count is bought by truncating the ending on the longest chapters.
 
-The decision (route 1 or 2) is the owner's; the numbers above are what it is priced with.
+**Route 2's premise holds, measured (2026-12-13, 10:50-10:56).** One window: lane stopped
+(`vllm-coder` exited, cards 1 138 / 246 MiB), ollama unloaded, `machinum:4b-w10-counts` warmed in one
+request (200 in 2.5 s). `out/ruler/t604-schema-probe.py` sent the holdout prompt with the full OpenAI
+shape `{"type": "json_schema", "json_schema": {"name": "notes", "strict": true, "schema": …}}` where
+`schema` is `{"notes": array of string, minItems = maxItems = N}`:
+
+```
+sum-hold-ch16-c N=15 control: status=200 bullets=17
+sum-hold-ch16-c N=15 schema:  status=200 json_items=15
+sum-hold-ch16-b N=10 control: status=200 bullets=11
+sum-hold-ch16-b N=10 schema:  status=200 json_items=10
+sum-hold-ch04-a N=6  schema:  status=200 json_items=6
+```
+
+Count is exact on all three, the shape is accepted, and the arm answers in 4-7 s. Unlike the prefix
+cut, the schema arm **rewrites to fit instead of truncating**: on `sum-hold-ch16-c` the last three
+free notes stay 0.67 / 0.62 / 0.80 covered, because the model packs the resolution into the final
+element — "Cormac was dead and the reel was gone", "decided to finish whatever was left together".
+
+**The cap is met by fusing notes, so the renderer needs a shape guard.** That same final element of
+`sum-hold-ch16-c` carries 14 facts behind a `.,` separator in 965 characters
+(`out/ruler/t604-schema-coverage.py`). One element rendered as one bullet is a 965-char bullet: the
+`item_count` gate reads 15/15 while the product sees 4 real notes and a paragraph. At N=10 on
+`sum-hold-ch16-b` the arm instead dropped the free reply's closing beat (coverage 0.13), so the
+constraint still does not guarantee the ending — it guarantees the count.
+
+Decision: **route 2**, for the three files it touches and the zero downtime it costs; route 1 cannot
+co-exist with the resident lane at all. Carry two guards in the `machinum-pipeline` change: reject (or
+split) an element containing `.,`, and cap element length, so 15/15 cannot hide 4 notes and a
+paragraph. Reversible if the summarize stage ever gets a card of its own.
+
 
