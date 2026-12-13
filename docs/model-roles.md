@@ -12,7 +12,7 @@ block once, under "How to wire it" below; every other page refers to a model by 
 
 | role | tag | quant + size | resident VRAM | measured cost | what it is for | owned by |
 | --- | --- | --- | --- | --- | --- | --- |
-| `misc` | `machinum:4b` family — `machinum:4b`, `-v2-data`, `-v2-tuned`, `-heretic` | Q4_K_S, 2.63 GB | 3.2 GB at 8 192 ctx | ~40 s per chapter; 28–33 s on one 33-line chapter | bullet summaries, NER / `<terms>`, proofreading and typo fixing, normalisation, short protocol answers | this repo: built, trained, merged and quantised here |
+| `misc` | served: `machinum:4b-w10-counts`; family `machinum:4b`, `-v2-data`, `-v2-tuned`, `-heretic` | Q4_K_S, 2.63 GB | 3.2 GB at 8 192 ctx | ~40 s per chapter; 28–33 s on one 33-line chapter | bullet summaries, NER / `<terms>`, proofreading and typo fixing, normalisation, short protocol answers | this repo: built, trained, merged and quantised here |
 | `translation` | `igorls/gemma-4-12B-it-heretic-GGUF:latest` | Q4_K_M, 7.4 GB | 8.4 GB at 32 768 ctx | ~60 s per chapter | EN→RU literary translation of book prose — and only that | an external GGUF served on the same box; this repo does not train it and must not imply it does |
 
 Sizes, VRAM and per-chapter costs are `docs/model-candidates.md` ("How the two compare"); the
@@ -29,7 +29,8 @@ decides which stage gets which instance. One block per role:
 ```bash
 # misc — the 4B built here: summaries, NER / <terms>, glossary, preprocess, proofread
 export MT_LLM_TOOL=ollama
-export MT_OLLAMA_MODEL=machinum:4b
+export MT_OLLAMA_MODEL=machinum:4b-w10-counts
+export MT_SUMMARY_NOTES_COUNT=6
 export MT_OLLAMA_URL=http://<gpu-host>:7869/v1
 export MT_LLM_REASONING_EFFORT=none
 
@@ -40,7 +41,7 @@ export MT_OLLAMA_URL=http://<gpu-host>:7869/v1
 export MT_LLM_REASONING_EFFORT=none
 ```
 
-Four things to check before copying, because the knobs are not the obvious ones:
+Five things to check before copying, because the knobs are not the obvious ones:
 
 - **`MT_OLLAMA_MODEL`, not `MT_LLM_MODEL`, selects the model on the ollama backend.**
   `resolveLlmConfig` resolves the model as input > tool > `meta.llm` > mt.json
@@ -58,6 +59,11 @@ Four things to check before copying, because the knobs are not the obvious ones:
   endpoint").
 - **`MT_OLLAMA_URL` must end in `/v1`** and, on this box, carries host port `7869`
   (`docs/memory.md`). Without `/v1` every call is a 404 from a server that answers `/api/tags`.
+- **`MT_SUMMARY_NOTES_COUNT` selects the strict json notes route, and only that route carries the
+  count.** Unset, the stage asks for markdown bullets; set, the reply is `{"notes": [...]}` with
+  `minItems = maxItems = N`. `writeSummaries` caps a summary at 25 % of the chapter body (R6), so
+  N=6 is what 682–905-word chapters hold — evidence and the other gates: `docs/model-tags.md`,
+  "The served tag".
 
 ## Changing the translation model
 

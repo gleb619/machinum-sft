@@ -7,24 +7,53 @@ The box serves one ollama instance; the machinum family is several tags of the s
 (Qwen3.5-4B) with different provenance. A tag is only meaningful next to the corpus it learned
 from and the surgery it was given, so this page records both.
 
+## The served tag
+
+**`machinum:4b-w10-counts`** (`592b9c637021`, Q4_K_S `2 635 701 120 B`) is the `misc` tag the
+pipeline runs, promoted 2026-12-13 over `machinum:4b-w8-misc` (`3ac9862f7286`). It won on the
+summarize count, and the count is the axis that matters for the product:
+
+| gate | `w10-counts` | `w8-misc` (previous) |
+| --- | --- | --- |
+| `docs/eval/summarize-holdout.jsonl`, free decode (18 cases) | **14/18** (6/6, 6/6, 2/6) | 11/18 (5/6, 6/6, 0/6) |
+| same ruler, guarded json route (T608) | **18/18**, 3.41 s mean, zero retries | not run — it fails the route |
+| `docs/eval/heldout-50.jsonl` (parity · terms · schema) | 44/50 · **50/50** · **44/50** | 44/50 · 49/50 · 43/50 |
+| product stage, 21 book2 chapters, N=6 (T609) | **21/21 exact**, 66 s, zero retries, max R6 0.216 | `expected 10 notes, got 15`, then `got 38` |
+
+The promotion is a **tag property, not a pipeline property**: `w10-counts` obeys
+`minItems = maxItems = N` and `w8-misc` ignores it, so the strict schema needs this adapter.
+Two limits come with it. The tag holds the count only on the json notes route, selected by
+`MT_SUMMARY_NOTES_COUNT=N` (`docs/model-roles.md`, "How to wire it"). And `writeSummaries` caps a
+summary at 25 % of the chapter body (R6), which puts the legal count at N ≈ 6–8 on 682–905-word
+chapters; N=10 died at 202 words against a 170-word cap (T611).
+
+Not promoted, measured: `machinum:4b-w8w10-soup` (`a37ac1a1150a`), a rank-32 average of the two
+deltas, graded **10/18** (T602). Revert = point `MT_OLLAMA_MODEL` back at `machinum:4b-w8-misc`;
+both tags stay on the box.
+
 | tag | role | id | size | what it is | corpus | how it was made |
 | --- | --- | --- | --- | --- | --- | --- |
 | `machinum:4b` | `misc` | `3337790d35d5` | 2.6 GB | the shipped artefact: protocol learned, language is the base model's | 49 single-line pairs | `configs/qwen3.5-4b-lora.yaml` -> merge -> Q4_K_S |
 | `machinum:4b-v2-data` | `misc` | `7a379d95227a` | 2.6 GB | second run, data arm: same hyperparameters, 2.7x corpus with multi-line samples | 135 records (49 single + 86 grouped) | `configs/machinum-4b-v2-data.yaml` |
 | `machinum:4b-v2-tuned` | `misc` | `f97436212f97` | 2.6 GB | second run, tuned arm: r=16, alpha=32, lr 1e-4 on the same corpus | same | `configs/machinum-4b-v2-tuned.yaml` |
 | `machinum:4b-heretic` | `misc` | `204984f5f7d1` | 2.6 GB | `machinum:4b` with the refusal direction projected out | same as `machinum:4b` | `scripts/abliterate.py --execute`, then Q4_K_S |
+| `machinum:4b-w6-misc` | `misc` | `f356506d5c46` | 2.6 GB | misc-corpus arm, superseded by `w8-misc` | misc corpus before the T582 split fix | `configs/machinum-4b-w6-misc.yaml` |
+| `machinum:4b-w7-misc` | `misc` | `de48f73be1a5` | 2.6 GB | misc-corpus arm, superseded by `w8-misc` | as `w6-misc` | `configs/machinum-4b-w7-misc.yaml` |
+| `machinum:4b-w8-misc` | `misc` | `3ac9862f7286` | 2.6 GB | previous served incumbent; ignores the strict notes schema | 433 rows less the T582 exclusion (140) | `configs/machinum-4b-w8-misc.yaml` |
+| `machinum:4b-w9-tf92` | `misc` | `956588817317` | 2.6 GB | typofix-weight arm; at 33.5 % typofix it wrote 12 and 14 notes for "exactly 10" (T587) | typofix floor 92 (T583) | `configs/machinum-4b-w9-tf92.yaml` |
+| `machinum:4b-w10-counts` | `misc` | `592b9c637021` | 2.6 GB | **the served incumbent** — count supervision at N 6/10/15 | count slice, 378 rows (T597) | the w10 config -> merge -> Q4_K_S, host quantize |
+| `machinum:4b-w8w10-soup` | `misc` | `a37ac1a1150a` | 2.6 GB | rank-32 average of the w8 and w10 deltas; measured loser, 10/18 (T602) | w8 + w10 | `scripts/soup_adapters.py --rank 32`, then merge |
 
 `machinum:4b-fullseq` carries the same digest as `machinum:4b` — two tags, one set of weights.
 `machinum:4b-cov2` is an earlier experiment and is not part of this comparison.
 
 ## Which to run
 
-- **Pipeline / production:** `machinum:4b-v2-data` is the *candidate* — more data, unchanged recipe —
-  but read the numbers before shipping it: on the default prompt it is BLEU **43.5** vs base **43.3**
-  (+0.15) and chrF 63.3 vs 63.1, while **`heretic` leads that table at BLEU 45.4**; the +3.1 BLEU
-  (45.6 vs 42.5) appears only under the corpus builder's own training prompt. Both leaderboards
-  scored **4 of the 6 cases** (`n_ref` 4), so every BLEU delta here is directional, not a ranking.
-  It is also referenced **0 times** in `machinum-pipeline`, i.e. nothing serves it today.
+- **Pipeline / production:** `machinum:4b-w10-counts` — see "The served tag" above.
+- **Not served, whatever the BLEU table says:** `machinum:4b-v2-data` was the 2026-11 candidate
+  (more data, unchanged recipe) and it is referenced **0 times** in `machinum-pipeline`. The table
+  below is the translation-era comparison: both leaderboards scored **4 of the 6 cases**
+  (`n_ref` 4), so every BLEU delta there is directional, not a ranking.
 - **Uncensored prose:** `machinum:4b-heretic`. Same translation behaviour, no refusal on content
   the base model declines.
 - **Reproducing an old number:** `machinum:4b`, then quote `docs/index.md` alongside it.

@@ -11,3 +11,14 @@ carry the route. The soup is not an alternative: `machinum:4b-w8w10-soup` graded
 Promotion is therefore a one-tag swap plus the `MT_SUMMARY_NOTES_COUNT` default, and the reversible
 default is to grade w10 as incumbent on `heldout-50` first (it dominates today on N=6/N=10) before
 swapping the served tag.
+
+## Decision (2026-12-13, tick 16:40)
+
+Promoted. `machinum:4b-w10-counts` (`592b9c637021`) is the served `misc` tag. Evidence: 18/18 on the
+guarded json ruler, 14/18 free, 21/21 chapters exactly 6 notes on the product stage, and `heldout-50`
+44/50 parity · 50/50 terms · 44/50 schema against the previous tag's 44/50 · 49/50 · 43/50.
+`ollama show` reports `template source gguf_chat_template`, so the chat template still comes from the
+GGUF. Docs: `docs/model-tags.md` ("The served tag") and `docs/model-roles.md` (role table + wiring
+block, which exports `MT_SUMMARY_NOTES_COUNT=6`). Revert: point `MT_OLLAMA_MODEL` at
+`machinum:4b-w8-misc`; both tags stay on the box. The product-side default is **not** part of this
+row — mt falls back to markdown bullets when the env var is unset, filed as T612.
