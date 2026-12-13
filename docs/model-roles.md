@@ -30,7 +30,6 @@ decides which stage gets which instance. One block per role:
 # misc — the 4B built here: summaries, NER / <terms>, glossary, preprocess, proofread
 export MT_LLM_TOOL=ollama
 export MT_OLLAMA_MODEL=machinum:4b-w10-counts
-export MT_SUMMARY_NOTES_COUNT=6
 export MT_OLLAMA_URL=http://<gpu-host>:7869/v1
 export MT_LLM_REASONING_EFFORT=none
 
@@ -59,9 +58,11 @@ Five things to check before copying, because the knobs are not the obvious ones:
   endpoint").
 - **`MT_OLLAMA_URL` must end in `/v1`** and, on this box, carries host port `7869`
   (`docs/memory.md`). Without `/v1` every call is a 404 from a server that answers `/api/tags`.
-- **`MT_SUMMARY_NOTES_COUNT` selects the strict json notes route, and only that route carries the
-  count.** Unset, the stage asks for markdown bullets; set, the reply is `{"notes": [...]}` with
-  `minItems = maxItems = N`. `writeSummaries` caps a summary at 25 % of the chapter body (R6), so
+- **`MT_SUMMARY_NOTES_COUNT` is not something the operator exports any more.** The sample's
+  summarize stage defaults to 6 strict json notes (`{"notes": [...]}`, `minItems = maxItems = 6`)
+  and `pnpm run book` derives the count that fits R6 from the book's shortest chapter; set
+  `MT_SUMMARY_NOTES_COUNT=N` to override and `MT_SUMMARY_NOTES_COUNT=bullets` to keep the
+  markdown-bullet route. `writeSummaries` caps a summary at 25 % of the chapter body (R6), so
   N=6 is what 682–905-word chapters hold — evidence and the other gates: `docs/model-tags.md`,
   "The served tag".
 

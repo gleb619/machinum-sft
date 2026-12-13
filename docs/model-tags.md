@@ -28,10 +28,11 @@ misses 5 counts and 4 R6 caps.
 
 The promotion is a **tag property, not a pipeline property**: `w10-counts` obeys
 `minItems = maxItems = N` and `w8-misc` ignores it, so the strict schema needs this adapter.
-Two limits come with it. The tag holds the count only on the json notes route, selected by
-`MT_SUMMARY_NOTES_COUNT=N` (`docs/model-roles.md`, "How to wire it"). And `writeSummaries` caps a
-summary at 25 % of the chapter body (R6), which puts the legal count at N ≈ 6–8 on 682–905-word
-chapters; N=10 died at 202 words against a 170-word cap (T611).
+Two limits come with it. The tag holds the count only on the json notes route, which the sample
+selects by default (`MT_SUMMARY_NOTES_COUNT=6` unless overridden; `bullets` keeps the old route)
+— `docs/model-roles.md`, "How to wire it". And `writeSummaries` caps a summary at 25 % of the
+chapter body (R6), which puts the legal count at N ≈ 6–8 on 682–905-word chapters; N=10 died at
+202 words against a 170-word cap (T611).
 
 Not promoted, measured: `machinum:4b-w8w10-soup` (`a37ac1a1150a`), a rank-32 average of the two
 deltas, graded **10/18** (T602). Revert = point `MT_OLLAMA_MODEL` back at `machinum:4b-w8-misc`;
