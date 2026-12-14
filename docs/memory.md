@@ -509,3 +509,8 @@ for the next round; the next attempt needs a bigger corpus or a task the base de
   container. Quote a paired arm, not one probe.
 - **A preflight that exits on one case's miss spends a GPU window on zero rows.** The 13:00 round
   aborted before its first case; it now logs the miss and scores that case like any other.
+- **`at kanban status` writes the board of the checkout you stand in.** A shell left in an `at`
+  worktree by an earlier `cd` silently edits that worktree's `docs/kanban.md`: the row reads
+  `In Progress` there, `main` still says `Backlog`, and the edit either rides the agent's branch or
+  is lost when the worktree is removed. Run every board command from the main checkout and check
+  `git status` in both trees after it.

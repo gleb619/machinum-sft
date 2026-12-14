@@ -2,7 +2,8 @@
 
 ## Keywords
 
-Keywords: line-parity, translation, post-process, split, heldout-50
+Keywords: line-parity, translation, post-process, split, heldout-50, src/msft/repair.py,
+`split_merged_paragraphs`, scripts/prove-repair.py
 
 ## Time
 
