@@ -530,3 +530,16 @@ for the next round; the next attempt needs a bigger corpus or a task the base de
   (`~/WORKSPACE/lane.sh llamacpp`, `-c 32768`) instead of leaving `:5013` dead: its weights split
   across both cards and fit beside the 3.9 GB. Prove the recovery with a completion plus `/props`,
   and note that pi's `contextWindow: 65536` no longer matches a 32k server. T622.
+
+## 2026-12-14 — an eval inside a worktree needs the console script (measured)
+
+- **`python -m msft.cli` exits 0 and prints nothing.** Grading a worktree's predictions with
+  `.venv/bin/python -m msft.cli eval --execute --json --predictions <file>` gave an empty result,
+  which reads as a broken predictions file or as "no gate ran"; `src/msft/cli.py` has no `__main__`
+  entry point, so the module imports and exits. Use
+  `PYTHONPATH=src .venv/bin/msft eval --execute --predictions <abs path>` from the worktree: the
+  console script's editable install still resolves `msft` from the main checkout, and the env var is
+  what points it at the worktree (`pyproject.toml` sets the same `pythonpath` for pytest only).
+- **`addopts = "-q"` plus a command-line `-q` drops the pass count.** `pytest -q` then reports rc 0
+  and no summary line; `pytest -o addopts='' -q` prints `1004 passed, 4 skipped in 16.92s`. Cite the
+  count from the second form, never rc alone (T12).
