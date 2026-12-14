@@ -70,3 +70,20 @@ case needs more than one insert.
 
 No GPU, no requests to the box, no training. The experiment run does not commit; the loop gates
 and commits.
+
+## Graded 2026-12-14 15:55 — steps 1 and 2 done, step 3 remains
+
+`src/msft/repair.py` (`split_merged_paragraphs`), `tests/test_repair.py` (41 tests, four property
+tests) and `scripts/prove-repair.py` landed. Measured on the recorded rows, main tree, offline:
+
+| arm | line_parity | terms_block | second_line_content | schema_validity |
+| --- | --- | --- | --- | --- |
+| w10-heldout50 | 0.88 -> **1.00** | 1.00 -> 1.00 | 0.86 -> 0.98 | 0.86 -> 0.98 |
+| w11-heldout50 | 0.88 -> **1.00** | 1.00 -> 1.00 | 0.88 -> 1.00 | 0.88 -> 1.00 |
+
+6 of 50 rows change per arm, one newline each, 44 byte-identical, and every insert sits on a
+sentence end whose position is within 0.107 of the source's own break fraction.
+
+The surviving w10 content failure is `book2-c7-1`, answered entirely in English — a
+non-translation, not a merge (T621). Step 3 (the same repair in the `machinum-pipeline` translate
+stage) is not started: it is a TypeScript change in the other repo.
