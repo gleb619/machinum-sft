@@ -484,4 +484,10 @@ for the next round; the next attempt needs a bigger corpus or a task the base de
 - **The failure lands after the weights load, so `docker ps` shows `Up` for 96 s before the exit.**
   A lane is up only when `docker inspect` says `running/healthy` *and* one real completion returns;
   the compose healthcheck polling `:8000/health` inside the container is what reports `unhealthy`.
+- **The resident model comes back on its own, so every restore path sweeps ollama before it starts
+  the lane.** 30 min after the sweep above, `gemma4:latest` held the cards again (411 MB, keep-alive
+  22 min) with nothing on the box asking for it; a restore that trusts an earlier empty `ollama ps`
+  reproduces the 96 s death. `restore_lane()` now runs `free_box_ollama_vram()` — one
+  `docker exec ollama ollama stop <tag>` per resident row, polled to empty with a 120 s deadline,
+  then `docker start`.
 
