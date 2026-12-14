@@ -15,10 +15,18 @@ summarize count, and the count is the axis that matters for the product:
 
 | gate | `w10-counts` | `w8-misc` (previous) |
 | --- | --- | --- |
-| `docs/eval/summarize-holdout.jsonl`, re-based N 6/8/10, free decode (18 cases) | **counts 18/18**, R6 15/18 | counts 13/18, R6 14/18 |
+| `docs/eval/summarize-holdout.jsonl`, 24 cases over 8 held-out chapters (T614), free decode | **counts 24/24**, R6 21/24 | not run on the 24-case ruler |
+| `docs/eval/summarize-holdout.jsonl`, re-based N 6/8/10, free decode (18 cases, superseded) | counts 18/18, R6 15/18 | counts 13/18, R6 14/18 |
 | same ruler, guarded json route (T608) | **18/18**, 3.41 s mean, zero retries | not run — it fails the route |
-| `docs/eval/heldout-50.jsonl` (parity · terms · schema) | 44/50 · **50/50** · **44/50** | 44/50 · 49/50 · 43/50 |
+| `docs/eval/heldout-50.jsonl` (parity · terms · schema) | 44/50 · **50/50** · 44/50 | 44/50 · 49/50 · 43/50 |
 | product stage, 21 book2 chapters, N=6 (T609) | **21/21 exact**, 66 s, zero retries, max R6 0.216 | `expected 10 notes, got 15`, then `got 38` |
+
+The 18-case rows were measured while the ruler's chapters were still inside the arm's own training
+set (100 of 556 train rows carried them, T614) — read them as a format-retention check. The 24-case
+ruler holds out 8 chapters and requires `data.exclude_context_markers`; the control grades
+**24/24 counts** on it, including the two chapters (11, 17) no arm had been graded on. Both rulers
+put the same three N=10 cases over R6 (0.286 / 0.274 / 0.257 of body), so the breach is the shape
+N=10 asks for, not the model.
 
 The count row is the re-based ruler (T611): arms N ∈ {6, 8, 10} and R6 graded per case. It replaces
 the N=15 arm, which no chapter can satisfy; the old 14/18 total was N=15-contaminated and is written
@@ -40,6 +48,14 @@ Not promoted, measured: `machinum:4b-w8w10-soup` (`a37ac1a1150a`), a rank-32 ave
 deltas, graded **10/18** (T602). Revert = point `MT_OLLAMA_MODEL` back at `machinum:4b-w8-misc`;
 both tags stay on the box.
 
+Not promoted, measured 2026-12-14: `machinum:4b-w11-linevol` (`4e0ee327c561`) is w10's corpus with
+the translate protocol supervised four times (176 of 688 train updates, 25.6 %, against 10.8 %). It
+fails **the same six heldout-50 cases, case for case** as the control — 44/50 parity, 44/50 schema,
+50/50 terms, both arms — and loses one count case on the 24-case ruler (23/24 against 24/24). So
+translate weight is not the line-parity lever; the merge is a decode defect (T65). The GGUF is
+`2 635 701 120 B`, w10's size to the byte, and the tag stays served as a measured loser.
+
+
 | tag | role | id | size | what it is | corpus | how it was made |
 | --- | --- | --- | --- | --- | --- | --- |
 | `machinum:4b` | `misc` | `3337790d35d5` | 2.6 GB | the shipped artefact: protocol learned, language is the base model's | 49 single-line pairs | `configs/qwen3.5-4b-lora.yaml` -> merge -> Q4_K_S |
@@ -52,6 +68,7 @@ both tags stay on the box.
 | `machinum:4b-w9-tf92` | `misc` | `956588817317` | 2.6 GB | typofix-weight arm; at 33.5 % typofix it wrote 12 and 14 notes for "exactly 10" (T587) | typofix floor 92 (T583) | `configs/machinum-4b-w9-tf92.yaml` |
 | `machinum:4b-w10-counts` | `misc` | `592b9c637021` | 2.6 GB | **the served incumbent** — count supervision at N 6/10/15 | count slice, 378 rows (T597) | the w10 config -> merge -> Q4_K_S, host quantize |
 | `machinum:4b-w8w10-soup` | `misc` | `a37ac1a1150a` | 2.6 GB | rank-32 average of the w8 and w10 deltas; measured loser, 10/18 (T602) | w8 + w10 | `scripts/soup_adapters.py --rank 32`, then merge |
+| `machinum:4b-w11-linevol` | `misc` | `4e0ee327c561` | 2.6 GB | translate supervised x4; measured loser — identical six parity failures to w10 (T615) | w10 slice with `book1-parallel-v3` x4, 688 train rows | `configs/machinum-4b-w11-linevol.local.yaml` -> merge -> host Q4_K_S |
 
 `machinum:4b-fullseq` carries the same digest as `machinum:4b` — two tags, one set of weights.
 `machinum:4b-cov2` is an earlier experiment and is not part of this comparison.
