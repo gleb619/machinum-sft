@@ -471,3 +471,17 @@ for the next round; the next attempt needs a bigger corpus or a task the base de
   prints `not applicable in any case` and passes on every reply (T611: `body_words` never reached
   `summary_ratio`, 18 real replies graded nothing). Grade a ruler where the gate must fire and read
   the gate's `value`, not its `PASS`.
+
+## 2026-12-14 — a 64k lane start dies when a model is resident (measured)
+
+- **`docker start vllm-coder` needs 3.5 GiB of KV at 64k, and 411 MB of `gemma4:latest` on card 0
+  left 1.86 GiB.** The engine died 96 s after start with
+  `ValueError: … (3.5 GiB KV cache is needed, which is larger than the available KV cache memory
+  (1.86 GiB) … estimated maximum model length is 34752`, surfaced to the client as
+  `RuntimeError: Engine core initialization failed`. Empty `ollama ps` first, then start: the same
+  container reached `running/healthy` in 90 s, answered a completion `OK`, cards
+  13 875 / 13 843 MiB.
+- **The failure lands after the weights load, so `docker ps` shows `Up` for 96 s before the exit.**
+  A lane is up only when `docker inspect` says `running/healthy` *and* one real completion returns;
+  the compose healthcheck polling `:8000/health` inside the container is what reports `unhealthy`.
+
