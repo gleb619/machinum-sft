@@ -49,7 +49,8 @@ is a dry run). Window: the weekday's single GPU window, 13:00–14:00.
 ## Done when
 
 - `out/ruler/<stamp>-t65/{free,grammar}-predictions.jsonl` and `{free,grammar}-eval.txt` exist.
-- `summary.json` carries both arms' `line_parity`, `terms_block`, `mean_break_delta`, `mean_body_chars`.
+- `summary.json` carries both arms' `line_parity`, `terms_block`, `mean_break_delta`, `mean_body_chars`,
+  plus a `paired` block computed on the cases both arms asked.
 - The lane is back: `running/healthy`, a real completion, per-card RSS in the journal.
 
 ## Stopping number
@@ -59,6 +60,12 @@ cases recovered), `terms_block 50/50`, `mean_break_delta` no worse than this run
 `mean_body_chars >= 0.90` of that free arm — forced breaks at the wrong place show up as break delta,
 and dropped content as fewer characters. The free arm of the same run is the reference; 0.0225 is
 yesterday's ollama value and only a cross-engine anchor.
+
+Read both bars from `summary.json`'s `paired` block, never from the two arms' own aggregates. The
+grammar arm runs first and the 2400 s budget can truncate the free arm, so the two arms' aggregate
+means can cover different case sets; `paired.body_char_ratio` and `paired.{grammar,free}_break_delta`
+are computed on `paired.paired_cases`, the intersection. A `paired_cases` below 50 makes the ratio
+the only honest comparison, and a `paired_cases` of 0 leaves no bar at all.
 
 It is **refuted** when `line_parity <= 46/50`, or when parity rises but `mean_break_delta` is worse
 than the same run's free arm or `mean_body_chars < 0.90` of free: that is a format trick costing
