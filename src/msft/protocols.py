@@ -46,7 +46,14 @@ RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
 #: and therefore ``schema_validity`` 0/24 — a contract those protocols were never asked for.
 #: ``schema_validity`` is absent here on purpose: it is the roll-up over whichever checks apply.
 TASK_GATES: dict[str, tuple[str, ...]] = {
-    "translate": ("no_chatter", "xml_shape", "properties_shape", "line_parity", "terms_block"),
+    "translate": (
+        "no_chatter",
+        "xml_shape",
+        "properties_shape",
+        "line_parity",
+        "second_line_content",
+        "terms_block",
+    ),
     "summarize": ("no_chatter", "item_count", "summary_ratio"),
     "ner": ("no_chatter",),
     "proofread": ("no_chatter", "line_parity"),

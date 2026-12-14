@@ -16,6 +16,7 @@ cannot fail a case.
 
 from __future__ import annotations
 
+import difflib
 import json
 import re
 from dataclasses import asdict, dataclass
@@ -30,6 +31,7 @@ GATES = (
     "xml_shape",
     "properties_shape",
     "line_parity",
+    "second_line_content",
     "item_count",
     "summary_ratio",
     "terms_block",
@@ -57,6 +59,11 @@ _PROPERTIES_RE = re.compile(r"^\s*(\d+)\s*=(.*)$")
 #: One markdown list item, the three markers `metrics._BULLET_RE` accepts (`- `, `* `, `1. `).
 _ITEM_RE = re.compile(r"^(?:[-*]\s+|\d{1,3}\.\s+)")
 _FENCE_RE = re.compile(r"```|~~~")
+_META_RE = re.compile(
+    r"переводится как|список терминов|на русский язык|было переведено|не в словаре"
+    r"|в оригинале|примечани|terms",
+    re.I,
+)
 _CHATTER_RE = re.compile(
     r"^(?:sure|certainly|of course|here(?:'s| is| are)|below is"
     r"|thinking process|think\b|analy[sz]e the request|the user wants|let me "
@@ -218,6 +225,49 @@ def _check_line_parity(reply: str, expected: Any) -> Outcome:
     return True, f"{got} line(s)"
 
 
+def _cyrillic_share(text: str) -> float:
+    """Fraction of the text's letters that are Cyrillic."""
+    letters = [char for char in text if char.isalpha()]
+    if not letters:
+        return 0.0
+    cyrillic = sum("Ѐ" <= char <= "ӿ" for char in letters)
+    return cyrillic / len(letters)
+
+
+def _check_second_line_content(reply: str, source: Any) -> Outcome:
+    """Judge the second line as prose against the source's second paragraph.
+
+    A decode grammar that forces two lines reaches line parity with a duplicate, a
+    meta-commentary or a fragment; the line count alone cannot tell those from a translation.
+    """
+    if not isinstance(source, str) or not source.strip():
+        return None, "source not set"
+    paragraphs = [line.strip() for line in source.splitlines() if line.strip()]
+    if len(paragraphs) < 2:
+        return None, "source has fewer than 2 paragraphs"
+    stripped, _ = _split_terms(reply)
+    lines = [line.strip() for line in stripped.splitlines() if line.strip()]
+    if len(lines) < 2:
+        return False, f"{len(lines)} rendered line(s) for a 2-paragraph source"
+    first, second, target = lines[0], lines[1], paragraphs[1]
+    similarity = difflib.SequenceMatcher(None, first, second).ratio()
+    ratio = len(second) / max(len(target), 1)
+    share = _cyrillic_share(second)
+    reasons: list[str] = []
+    if similarity >= 0.9:
+        reasons.append("second line repeats the first")
+    if not 0.5 <= ratio <= 1.8:
+        reasons.append("second line is a fragment or a paragraph of its own")
+    if share < 0.5:
+        reasons.append("second line is not Russian")
+    if _META_RE.search(second):
+        reasons.append("second line is meta commentary")
+    detail = f"{ratio:.2f} of the source paragraph, similarity {similarity:.2f}"
+    if reasons:
+        return False, "; ".join([*reasons, detail])
+    return True, detail
+
+
 def _without_code_fence(text: str) -> str:
     """Drop a surrounding ``` fence, the shape both summary reply formats may arrive in."""
     lines = text.strip().splitlines()
@@ -335,6 +385,7 @@ def _evaluate_case(record: dict[str, Any], index: int) -> tuple[str, dict[str, O
             "xml_shape": _check_xml_shape(reply, mode),
             "properties_shape": _check_properties_shape(reply, mode),
             "line_parity": _check_line_parity(reply, record.get("expected_lines")),
+            "second_line_content": _check_second_line_content(reply, record.get("source")),
             "item_count": _check_item_count(reply, record.get("expected_lines")),
             "summary_ratio": _check_summary_ratio(reply, record.get("body_words")),
             "terms_block": _check_terms(reply),

@@ -124,6 +124,7 @@ def test_only_translate_keeps_the_translation_contract() -> None:
         "xml_shape",
         "properties_shape",
         "line_parity",
+        "second_line_content",
         "terms_block",
     )
     for protocol in PROTOCOLS:

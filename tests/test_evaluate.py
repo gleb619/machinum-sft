@@ -565,3 +565,103 @@ def test_error_record_still_fails_and_is_not_excused_by_its_task(tmp_path: Path)
     assert "boom" in gates["no_chatter"].detail
     assert gates["terms_block"].value is None
     assert gates["schema_validity"].passed is False
+
+
+# --- second-line content (T619) --------------------------------------------
+
+TWO_PARAGRAPH_SOURCE = (
+    "Мира проснулась до рассвета и долго слушала, как дождь стучит по крыше старого дома.\n"
+    "\n"
+    "Потом она надела плащ, взяла фонарь и вышла на улицу, где ещё спали соседи."
+)
+
+REAL_SECOND_LINE = (
+    "Мира проснулась до рассвета и слушала, как дождь стучит по крыше.\n"
+    "Потом она надела плащ, взяла фонарь и вышла на улицу.\n"
+    "<terms>[]</terms>"
+)
+
+LONG_SOURCE = (
+    "Первая строка источника.\n"
+    "Второй абзац источника намеренно сделан очень длинным, потому что проверка длины "
+    "должна отклонить короткую вторую строку ответа; слов здесь много, и они продолжаются, "
+    "пока абзац не станет достаточно большим для этого теста, и ещё немного, чтобы длина "
+    "уверенно перевалила за триста символов с хорошим запасом."
+)
+
+
+def test_second_line_duplicate_fails_second_line_content(tmp_path: Path) -> None:
+    line = "Мира проснулась до рассвета и слушала дождь."
+    reply = f"{line}\n{line}\n<terms>[]</terms>"
+    row = record(reply, PLAIN_PROMPT, task="translate", expected_lines=2,
+                 source=TWO_PARAGRAPH_SOURCE)
+    gates = by_gate(run_gates(write_predictions(tmp_path, [row])))
+    assert gates["line_parity"].passed is True, "the count alone is satisfied by the duplicate"
+    assert gates["second_line_content"].passed is False
+    assert "repeats the first" in gates["second_line_content"].detail
+    assert gates["schema_validity"].passed is False
+
+
+def test_second_line_real_paragraph_passes(tmp_path: Path) -> None:
+    row = record(REAL_SECOND_LINE, PLAIN_PROMPT, task="translate", expected_lines=2,
+                 source=TWO_PARAGRAPH_SOURCE)
+    gates = by_gate(run_gates(write_predictions(tmp_path, [row])))
+    assert gates["second_line_content"].passed is True
+    assert "of the source paragraph" in gates["second_line_content"].detail
+    assert gates["schema_validity"].passed is True
+    assert gates["schema_validity"].value == 1.0
+
+
+def test_second_line_meta_commentary_fails(tmp_path: Path) -> None:
+    reply = (
+        "Мира проснулась до рассвета и слушала дождь.\n"
+        "Это было переведено на русский язык.\n"
+        "<terms>[]</terms>"
+    )
+    row = record(reply, PLAIN_PROMPT, task="translate", expected_lines=2,
+                 source=TWO_PARAGRAPH_SOURCE)
+    gate = by_gate(run_gates(write_predictions(tmp_path, [row])))["second_line_content"]
+    assert gate.passed is False
+    assert "meta commentary" in gate.detail
+
+
+def test_second_line_fragment_fails(tmp_path: Path) -> None:
+    second = "Ещё одна короткая строка ответа здесь."
+    assert len(second) == 38
+    reply = f"Мира проснулась до рассвета.\n{second}\n<terms>[]</terms>"
+    row = record(reply, PLAIN_PROMPT, task="translate", expected_lines=2, source=LONG_SOURCE)
+    gate = by_gate(run_gates(write_predictions(tmp_path, [row])))["second_line_content"]
+    assert gate.passed is False
+    assert "fragment or a paragraph of its own" in gate.detail
+
+
+def test_second_line_missing_fails(tmp_path: Path) -> None:
+    reply = "Мира проснулась до рассвета.\n<terms>[]</terms>"
+    row = record(reply, PLAIN_PROMPT, task="translate", expected_lines=1,
+                 source=TWO_PARAGRAPH_SOURCE)
+    gate = by_gate(run_gates(write_predictions(tmp_path, [row])))["second_line_content"]
+    assert gate.passed is False
+    assert "1 rendered line(s) for a 2-paragraph source" in gate.detail
+
+
+@pytest.mark.parametrize("source", [None, "", "Один абзац без разрыва."])
+def test_second_line_content_is_not_applicable_without_two_source_paragraphs(
+    tmp_path: Path, source: Any
+) -> None:
+    extra = {} if source is None else {"source": source}
+    row = record(GOOD_XML, expected_lines=2, task="translate", **extra)
+    _, outcomes = _evaluate_case(row, 1)
+    assert outcomes["second_line_content"][0] is None
+    gates = by_gate(run_gates(write_predictions(tmp_path, [row])))
+    assert gates["second_line_content"].passed is True
+    assert gates["schema_validity"].passed is True
+
+
+def test_second_line_content_is_not_scored_for_summarize(tmp_path: Path) -> None:
+    row = record(
+        GOLD_REPLIES["summarize"], PLAIN_PROMPT, task="summarize", expected_lines=2,
+        source=TWO_PARAGRAPH_SOURCE,
+    )
+    gates = by_gate(run_gates(write_predictions(tmp_path, [row])))
+    assert gates["second_line_content"].value is None
+    assert gates["schema_validity"].passed is True
