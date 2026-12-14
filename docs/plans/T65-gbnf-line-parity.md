@@ -55,12 +55,14 @@ is a dry run). Window: the weekday's single GPU window, 13:00–14:00.
 ## Stopping number
 
 A grammar arm is a **candidate** when `line_parity >= 49/50` (at least 5 of the 6 previously failing
-cases recovered), `terms_block 50/50`, `mean_break_delta <= 0.0225` (no worse than the free arm) and
-`mean_body_chars >= 0.90` of the free arm — forced breaks at the wrong place show up as break delta,
-and dropped content as fewer characters.
+cases recovered), `terms_block 50/50`, `mean_break_delta` no worse than this run's own free arm, and
+`mean_body_chars >= 0.90` of that free arm — forced breaks at the wrong place show up as break delta,
+and dropped content as fewer characters. The free arm of the same run is the reference; 0.0225 is
+yesterday's ollama value and only a cross-engine anchor.
 
-It is **refuted** when `line_parity <= 46/50`, or when parity rises but `mean_break_delta > 0.0225`
-or `mean_body_chars < 0.90` of free: that is a format trick costing translation, not a fix.
+It is **refuted** when `line_parity <= 46/50`, or when parity rises but `mean_break_delta` is worse
+than the same run's free arm or `mean_body_chars < 0.90` of free: that is a format trick costing
+translation, not a fix.
 
 ## Rules
 
