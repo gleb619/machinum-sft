@@ -24,7 +24,7 @@ SYSTEM_PROMPT = "Translate English prose into Russian. Reply with the translatio
 REQUEST_TIMEOUT_S = 120
 PREDICTIONS_NAME = "probe-predictions.jsonl"
 #: Case fields the gates read from a predictions row; a dropped one silently disables its gate.
-CARRIED_FIELDS = ("expected_lines", "body_words", "task")
+CARRIED_FIELDS = ("expected_lines", "body_words", "task", "expected_ids", "mode")
 
 
 def _log(message: str) -> None:
@@ -169,8 +169,12 @@ def run(
         source = source_passage(record, prompt)
         if source is not None:
             row["source"] = source
+        case_system = record.get("system")
+        system_for_case = (
+            case_system if isinstance(case_system, str) and case_system.strip() else system
+        )
         try:
-            data = _post_json(url, build_request(model, prompt, system), timeout)
+            data = _post_json(url, build_request(model, prompt, system_for_case), timeout)
             row["reply"] = _reply(data)
         except Exception as exc:  # noqa: BLE001 - one bad case must not kill the probe
             row["_error"] = f"{type(exc).__name__}: {exc}"

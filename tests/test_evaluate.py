@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from msft.config import MsftError
-from msft.evaluate import GateResult, _evaluate_case, run_gates
+from msft.evaluate import GateResult, _check_block_id_coverage, _evaluate_case, run_gates
 
 XML_PROMPT = (
     "## Input format (xml mode)\n"
@@ -731,3 +731,164 @@ def test_leaking_excerpts_fail_script_purity(name: str) -> None:
 def test_clean_excerpt_passes_script_purity() -> None:
     reply = (FIXTURE_DIR / "clean-w10.txt").read_text(encoding="utf-8")
     assert _evaluate_case(record(reply, PLAIN_PROMPT), 1)[1]["script_purity"][0] is True
+
+
+# --- block id coverage (T7) ------------------------------------------------
+#
+# The block (xml) request shape can fail in a way the product pays for: a reply that misses,
+# duplicates, renumbers or fuses an `<id>` entry costs `fallbackLines` and one extra request
+# per line. `block_id_coverage` reads the case's `expected_ids` and scores that directly.
+
+
+def block_reply(entries: list[tuple[int, str]]) -> str:
+    """A block reply of `<result><id>/<translated>` entries."""
+    return "\n".join(
+        f"<result><id>{id_}</id><translated>{text}</translated></result>"
+        for id_, text in entries
+    )
+
+
+def test_block_id_coverage_accepts_three_covered_ids() -> None:
+    reply = block_reply([(1, "Один."), (2, "Два."), (3, "Три.")])
+    assert _check_block_id_coverage(reply, [1, 2, 3]) == (True, "3/3 id(s) covered")
+
+
+def test_block_id_coverage_names_a_missing_id() -> None:
+    reply = block_reply([(1, "Один."), (3, "Три.")])
+    assert _check_block_id_coverage(reply, [1, 2, 3]) == (False, "id 2 missing")
+
+
+def test_block_id_coverage_fails_a_duplicate_id() -> None:
+    reply = block_reply([(1, "Один."), (1, "Два."), (2, "Три."), (3, "Четыре.")])
+    ok, detail = _check_block_id_coverage(reply, [1, 2, 3])
+    assert ok is False
+    assert "id 1 appears 2 times" in detail
+
+
+def test_block_id_coverage_fails_an_id_outside_expected() -> None:
+    reply = block_reply([(1, "Один."), (2, "Два."), (4, "Четыре.")])
+    ok, detail = _check_block_id_coverage(reply, [1, 2, 3])
+    assert ok is False
+    assert "id 4 is outside" in detail
+
+
+def test_block_id_coverage_fails_a_fused_translation() -> None:
+    """A `<translated>` spanning two lines is the fusion the product falls back on."""
+    reply = block_reply([(1, "Один."), (2, "Два\nабзаца."), (3, "Три.")])
+    ok, detail = _check_block_id_coverage(reply, [1, 2, 3])
+    assert ok is False
+    assert detail == "id 2 <translated> spans 2 lines"
+
+
+def test_block_id_coverage_fails_a_missing_translated() -> None:
+    reply = (
+        "<result><id>1</id><translated>Один.</translated></result>\n"
+        "<result><id>2</id></result>\n"
+        "<result><id>3</id><translated>Три.</translated></result>"
+    )
+    assert _check_block_id_coverage(reply, [1, 2, 3]) == (False, "id 2 has no <translated>")
+
+
+def test_block_id_coverage_fails_a_non_list_expected_ids() -> None:
+    reply = block_reply([(1, "Один.")])
+    ok, detail = _check_block_id_coverage(reply, "1,2,3")
+    assert ok is False
+    assert "non-empty list of ints" in detail
+
+
+def test_block_id_coverage_is_not_applicable_without_expected_ids() -> None:
+    reply = block_reply([(1, "Один.")])
+    assert _check_block_id_coverage(reply, None) == (None, "expected_ids not set")
+
+
+def test_block_id_coverage_is_applicable_for_a_translate_case() -> None:
+    row = {
+        "case": "b1",
+        "task": "translate",
+        "mode": "xml",
+        "prompt_logged": "context",
+        "reply": block_reply([(1, "Один."), (2, "Два."), (3, "Три.")]),
+        "expected_ids": [1, 2, 3],
+    }
+    _, outcomes = _evaluate_case(row, 1)
+    assert outcomes["block_id_coverage"] == (True, "3/3 id(s) covered")
+
+
+def test_stored_plain_record_keeps_block_id_coverage_not_applicable(tmp_path: Path) -> None:
+    """A stored plain prediction carries no `expected_ids`, so its numbers must not move."""
+    row = record(GOOD_XML, expected_lines=2)
+    gates = by_gate(run_gates(write_predictions(tmp_path, [row])))
+    assert gates["block_id_coverage"].value is None
+    assert gates["block_id_coverage"].passed is True
+    assert gates["schema_validity"].passed is True
+
+
+def test_record_mode_overrides_reply_shape_detection() -> None:
+    """A block user turn carries no 'xml mode' phrase; `mode: xml` must drive the checks."""
+    row = {"case": "b1", "mode": "xml", "prompt_logged": "context", "reply": "x"}
+    _, outcomes = _evaluate_case(row, 1)
+    assert outcomes["xml_shape"] == (False, "no <result> blocks in the reply")
+
+
+def test_product_block_reply_passes_xml_shape() -> None:
+    """The product's xml contract asks for `<translated>`, so a real block reply is well-shaped."""
+    row = {
+        "case": "b1",
+        "task": "translate",
+        "mode": "xml",
+        "prompt_logged": "context",
+        "reply": block_reply([(1, "Один."), (2, "Два."), (3, "Три.")]),
+        "expected_ids": [1, 2, 3],
+    }
+    _, outcomes = _evaluate_case(row, 1)
+    assert outcomes["xml_shape"][0] is True
+
+
+def test_terms_block_is_not_applicable_when_the_case_declares_none() -> None:
+    """A prompt without a `<terms>` slot must not be graded on one."""
+    row = {
+        "case": "b1",
+        "task": "translate",
+        "mode": "xml",
+        "prompt_logged": "context",
+        "reply": block_reply([(1, "Один.")]),
+        "expect_terms": False,
+    }
+    _, outcomes = _evaluate_case(row, 1)
+    assert outcomes["terms_block"] == (None, "case declares expect_terms: false")
+
+
+def test_absent_expect_terms_still_requires_the_terms_block() -> None:
+    """Stored arms carry no flag; their `terms_block` numbers must not move."""
+    row = {
+        "case": "b1",
+        "task": "translate",
+        "mode": "xml",
+        "prompt_logged": "context",
+        "reply": block_reply([(1, "Один.")]),
+    }
+    _, outcomes = _evaluate_case(row, 1)
+    assert outcomes["terms_block"][0] is False
+
+
+def test_block_arm_of_correct_replies_scores_schema_validity_1(tmp_path: Path) -> None:
+    """The block ruler must be able to go green: a correct arm passes every applicable gate."""
+    rows = [
+        {
+            "case": f"book2-c{number}-1",
+            "task": "translate",
+            "mode": "xml",
+            "prompt_logged": "<context>",
+            "reply": block_reply([(1, "Один."), (2, "Два."), (3, "Три.")]),
+            "expected_ids": [1, 2, 3],
+            "expect_terms": False,
+        }
+        for number in (1, 2, 3)
+    ]
+    gates = by_gate(run_gates(write_predictions(tmp_path, rows)))
+    assert gates["block_id_coverage"].value == 1.0
+    assert gates["xml_shape"].value == 1.0
+    assert gates["terms_block"].value is None
+    assert gates["line_parity"].value is None
+    assert gates["schema_validity"].value == 1.0
+    assert gates["schema_validity"].passed is True

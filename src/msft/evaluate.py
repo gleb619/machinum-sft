@@ -33,6 +33,7 @@ GATES = (
     "xml_shape",
     "properties_shape",
     "line_parity",
+    "block_id_coverage",
     "second_line_content",
     "item_count",
     "summary_ratio",
@@ -47,6 +48,7 @@ Outcome = tuple[bool | None, str]
 
 _RESULT_RE = re.compile(r"<result\b[^>]*>(.*?)</result>", re.S)
 _ID_RE = re.compile(r"<id>\s*(\d+)\s*</id>")
+_TRANSLATED_RE = re.compile(r"<translated>(.*?)</translated>", re.S)
 _TERMS_RE = re.compile(r"<terms>\s*(.*?)\s*</terms>", re.S)
 # The product's `cleanTranslation` strips reasoning and report markup before counting lines.
 _THINK_TERMINATED_RE = re.compile(r"<think[\s\S]*?</think>", re.I)
@@ -74,7 +76,9 @@ _CHATTER_RE = re.compile(
 )
 # A reasoning transcript can appear anywhere, not only as the first line.
 _THINK_BLOCK_RE = re.compile(r"(?:^|\n)\s*(?:thinking process\b|think\s*:)", re.I)
-_XML_TERMS = ("text", "origin", "translation", "proofread")
+#: `translated` is the field the product's xml output contract asks for, so a real block reply
+#: carries it; `translation` is the older name and stays accepted for the recorded arms.
+_XML_TERMS = ("text", "origin", "translation", "translated", "proofread")
 
 
 @dataclass
@@ -240,6 +244,52 @@ def _check_line_parity(reply: str, expected: Any) -> Outcome:
     return True, f"{got} line(s)"
 
 
+def _check_block_id_coverage(reply: str, expected_ids: Any) -> Outcome:
+    """Check a block reply covers exactly its expected ids, each with one intact translation.
+
+    The product pays for a reply that misses, duplicates, renumbers or fuses an ``<id>`` entry
+    as ``fallbackLines`` and one extra request per line, so this gate scores that shape directly.
+    """
+    if expected_ids is None:
+        return None, "expected_ids not set"
+    if (
+        not isinstance(expected_ids, list)
+        or not expected_ids
+        or any(isinstance(value, bool) or not isinstance(value, int) for value in expected_ids)
+    ):
+        return False, f"expected_ids is not a non-empty list of ints: {expected_ids!r}"
+    stripped, _ = _split_terms(reply)
+    blocks = _RESULT_RE.findall(stripped)
+    bodies: dict[int, str] = {}
+    seen: list[int] = []
+    for pos, body in enumerate(blocks, 1):
+        id_match = _ID_RE.search(body)
+        if not id_match:
+            return False, f"result block #{pos} has no <id>"
+        value = int(id_match.group(1))
+        if value not in expected_ids:
+            return False, f"id {value} is outside expected_ids {expected_ids}"
+        seen.append(value)
+        bodies.setdefault(value, body)
+    for want in expected_ids:
+        count = seen.count(want)
+        if count == 0:
+            return False, f"id {want} missing"
+        if count > 1:
+            return False, f"id {want} appears {count} times"
+    for want in expected_ids:
+        translated = _TRANSLATED_RE.search(bodies[want])
+        if not translated:
+            return False, f"id {want} has no <translated>"
+        value = translated.group(1).strip()
+        if not value:
+            return False, f"id {want} has an empty <translated>"
+        if "\n" in value:
+            spans = value.count("\n") + 1
+            return False, f"id {want} <translated> spans {spans} lines"
+    return True, f"{len(expected_ids)}/{len(expected_ids)} id(s) covered"
+
+
 def _cyrillic_share(text: str) -> float:
     """Fraction of the text's letters that are Cyrillic."""
     letters = [char for char in text if char.isalpha()]
@@ -369,6 +419,17 @@ def _check_terms(reply: str) -> Outcome:
     return True, f"<terms> array with {len(data)} entr{'y' if len(data) == 1 else 'ies'}"
 
 
+def _check_terms_applicable(reply: str, expect_terms: Any) -> Outcome:
+    """Grade `<terms>` only when the case's prompt asked for one.
+
+    The product's block-mode render carries no `<terms>` slot, so a block case that omits the
+    report is compliant; demanding it would score the prompt, not the reply.
+    """
+    if expect_terms is False:
+        return None, "case declares expect_terms: false"
+    return _check_terms(reply)
+
+
 def _mask(outcomes: dict[str, Outcome], task: str) -> dict[str, Outcome]:
     """Blank the checks the case's task is not scored on, so they cannot fail it."""
     scored = gates_for(task)
@@ -394,17 +455,22 @@ def _evaluate_case(record: dict[str, Any], index: int) -> tuple[str, dict[str, O
     if not isinstance(prompt, str):
         prompt = ""
     try:
-        mode = _detect_mode(prompt, reply)
+        record_mode = record.get("mode")
+        if record_mode in ("plain", "xml", "properties"):
+            mode = record_mode
+        else:
+            mode = _detect_mode(prompt, reply)
         outcomes: dict[str, Outcome] = {
             "no_chatter": _check_no_chatter(reply, mode),
             "script_purity": _check_script_purity(reply),
             "xml_shape": _check_xml_shape(reply, mode),
             "properties_shape": _check_properties_shape(reply, mode),
             "line_parity": _check_line_parity(reply, record.get("expected_lines")),
+            "block_id_coverage": _check_block_id_coverage(reply, record.get("expected_ids")),
             "second_line_content": _check_second_line_content(reply, record.get("source")),
             "item_count": _check_item_count(reply, record.get("expected_lines")),
             "summary_ratio": _check_summary_ratio(reply, record.get("body_words")),
-            "terms_block": _check_terms(reply),
+            "terms_block": _check_terms_applicable(reply, record.get("expect_terms")),
         }
     except Exception as exc:  # a malformed case must become a failed gate, not a traceback
         message = f"{type(exc).__name__}: {exc}"

@@ -188,3 +188,42 @@ def test_source_passage_never_invents_a_passage_for_another_task() -> None:
     explicit = probe.source_passage({"source": "explicit", "task": "summarize"}, "chapter")
     assert explicit == "explicit"
     assert probe.source_passage({"source": "   "}, "passage") == "passage"
+
+
+def test_probe_uses_a_case_system_and_carries_mode_and_expected_ids(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A block case carries its own system and the fields its gate needs; both must survive."""
+    sent: list[str] = []
+
+    def post(url: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+        sent.append(payload["messages"][0]["content"])
+        return {"message": {"content": "<context></context>"}}
+
+    monkeypatch.setattr(probe, "_post_json", post)
+    cases = write_cases(
+        tmp_path,
+        [
+            {
+                "case": "b1",
+                "task": "translate",
+                "mode": "xml",
+                "system": "BLOCK SYSTEM",
+                "prompt": "BLOCK CONTEXT",
+                "expected_ids": [1, 2, 3],
+            },
+            {"case": "b2", "task": "translate", "prompt": "RUN CONTEXT"},
+        ],
+    )
+    result = probe.run("http://ollama.test:11434", "m:1", cases, system="RUN SYSTEM")
+    written = [
+        json.loads(line)
+        for line in Path(result["predictions"]).read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert sent == ["BLOCK SYSTEM", "RUN SYSTEM"]
+    assert written[0]["mode"] == "xml"
+    assert written[0]["expected_ids"] == [1, 2, 3]
+    assert written[0]["prompt_logged"] == "BLOCK CONTEXT"
+    assert "mode" not in written[1]
+    assert "expected_ids" not in written[1]

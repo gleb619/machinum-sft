@@ -1,0 +1,1 @@
+steps 1-4 landed: docs/eval/block-50.jsonl (sha256 58a9008c) + block_id_coverage; xml_shape and terms_block had drifted from the product contract (correct arm 0/50) and are fixed; step 5 = a real block arm in a GPU window

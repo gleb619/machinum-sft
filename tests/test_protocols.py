@@ -125,6 +125,7 @@ def test_only_translate_keeps_the_translation_contract() -> None:
         "xml_shape",
         "properties_shape",
         "line_parity",
+        "block_id_coverage",
         "second_line_content",
         "terms_block",
     )

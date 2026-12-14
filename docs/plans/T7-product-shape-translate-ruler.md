@@ -86,3 +86,24 @@ commits.
   tests; no commit from the agent.
 - Block cases carry `expected_ids` and no `expected_lines`/`source`, so `line_parity` and
   `second_line_content` stay not-applicable on them and the new gate is the only line check.
+
+## State at 2026-12-14 19:10 (steps 1-4 graded and landed)
+
+- Worktree `machinum-sft-T7-block50` run `black-sharp-ton618-7ax44` exited 0 after 8 min. Graded
+  by the loop, not by the child's summary: `PYTHONPATH=src .venv/bin/pytest` → 1016 passed, 4
+  skipped; `ruff check .` clean; two builder runs → `sha256 58a9008c…` both times; `system` on all
+  50 cases is `docs/eval/block-system.xml.txt` with `{{N}}` → 3 (byte-equal, checked per case).
+- The child's two rulings survived verification and were real: `xml_shape` had no `translated` in
+  `_XML_TERMS` (the product's own xml contract asks for it, and `_check_block_id_coverage` already
+  required it), and `terms_block` demanded a report the block render never requests. On the
+  correct synthetic arm the child's tree scored `xml_shape 0/50`, `terms_block 0/50`,
+  `schema_validity 0/50` — an instrument that reports red on correct output.
+- Fixed in the loop: `_XML_TERMS` now accepts `translated`; a case may declare
+  `expect_terms: false`, and `terms_block` reports not applicable then (stored arms carry no flag,
+  so their 50/50 stands). Builder emits the flag, and the book path honours `MSFT_BOOK2`.
+- After the fix, the same arm: `block_id_coverage 50/50`, `xml_shape 50/50`, `terms_block` n/a,
+  `line_parity` n/a, `schema_validity 1.0`. Defective twin (one dropped id, one fused entry):
+  coverage 8/50, `schema_validity 8/50`, failures named per case.
+- Stored arms re-graded on the fixed code: w10 and w11 both `line_parity 0.88`, `terms_block 1.0`,
+  `block_id_coverage` null, `schema_validity 0.88` — the numbers that must not move did not.
+- Step 5 remains: a real arm on block-50 needs a GPU window (weekday 13:00-14:00 or the weekend).

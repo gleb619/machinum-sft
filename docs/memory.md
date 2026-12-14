@@ -543,3 +543,21 @@ for the next round; the next attempt needs a bigger corpus or a task the base de
 - **`addopts = "-q"` plus a command-line `-q` drops the pass count.** `pytest -q` then reports rc 0
   and no summary line; `pytest -o addopts='' -q` prints `1004 passed, 4 skipped in 16.92s`. Cite the
   count from the second form, never rc alone (T12).
+## 2026-12-14 — a gate can be red on a correct reply when its contract drifted (measured)
+
+- **`xml_shape` accepted four content children and none was the product's.** The product's xml
+  contract asks for `<result><id>N</id><translated>…</translated></result>`
+  (`packages/tools/prompts/translate.output.xml.md:6`), while `_XML_TERMS` listed
+  `text|origin|translation|proofread` — and `_check_block_id_coverage` in the same module demanded
+  `<translated>`. A synthetic arm of correct block replies scored `xml_shape 0/50` beside
+  `block_id_coverage 50/50`, so `schema_validity` was 0/50: a ruler that cannot go green. Read a
+  reply-shaped gate's accepted-field tuple against the prompt that produced the reply before
+  believing its red.
+- **`terms_block` scored a contract the prompt never asked for.** The product's block render carries
+  no `<terms>` slot, so demanding the report measured the prompt, not the reply. A case now declares
+  `expect_terms: false` and the gate reports not applicable; stored arms carry no flag and keep
+  `terms 50/50`.
+- **Prove a ruler can go green before spending an arm on it.** One synthetic arm of correct replies
+  costs seconds; a defective twin shows the discrimination. On `docs/eval/block-50.jsonl`
+  (sha256 `58a9008c…`): correct 50/50 coverage and `schema_validity 1.0`, defective 8/50 with the
+  failing id named per case (T7).
