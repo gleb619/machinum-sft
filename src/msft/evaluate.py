@@ -24,10 +24,12 @@ from pathlib import Path
 from typing import Any
 
 from .config import MsftError
+from .metrics import script_leaks
 from .protocols import gates_for, task_label
 
 GATES = (
     "no_chatter",
+    "script_purity",
     "xml_shape",
     "properties_shape",
     "line_parity",
@@ -160,6 +162,19 @@ def _check_no_chatter(reply: str, mode: str) -> Outcome:
     if head:
         return False, f"{len(head)} preamble line(s) before {token[:40]!r}"
     return True, "no fences, no opener, no preamble"
+
+
+def _check_script_purity(reply: str) -> Outcome:
+    """Fail a reply carrying a CJK, replacement or control character; every case is judged."""
+    audit = script_leaks(reply)
+    if audit.first is None:
+        return True, "no non-Russian script characters"
+    hit = audit.first
+    detail = (
+        f"{hit.kind} x{audit.counts[hit.kind]} (total {audit.total}) "
+        f"at offset {hit.index}: {hit.context!r}"
+    )
+    return False, detail
 
 
 def _check_xml_shape(reply: str, mode: str) -> Outcome:
@@ -382,6 +397,7 @@ def _evaluate_case(record: dict[str, Any], index: int) -> tuple[str, dict[str, O
         mode = _detect_mode(prompt, reply)
         outcomes: dict[str, Outcome] = {
             "no_chatter": _check_no_chatter(reply, mode),
+            "script_purity": _check_script_purity(reply),
             "xml_shape": _check_xml_shape(reply, mode),
             "properties_shape": _check_properties_shape(reply, mode),
             "line_parity": _check_line_parity(reply, record.get("expected_lines")),

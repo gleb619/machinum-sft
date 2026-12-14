@@ -121,6 +121,7 @@ def test_only_translate_keeps_the_translation_contract() -> None:
     """The 0/24 gold failure was `terms_block`; translate is the one task that keeps it."""
     assert TASK_GATES["translate"] == (
         "no_chatter",
+        "script_purity",
         "xml_shape",
         "properties_shape",
         "line_parity",
@@ -145,7 +146,7 @@ def test_item_count_belongs_to_summarize_only() -> None:
     """A summary's N notes are countable; a glossary, a proofread or a translation is not."""
     scored = {protocol for protocol in PROTOCOLS if "item_count" in TASK_GATES[protocol]}
     assert scored == {"summarize"}
-    assert gates_for("summarize") == ("no_chatter", "item_count", "summary_ratio")
+    assert gates_for("summarize") == ("no_chatter", "script_purity", "item_count", "summary_ratio")
 
 
 def test_summary_ratio_belongs_to_summarize_only() -> None:
@@ -160,5 +161,5 @@ def test_task_label_normalises_and_falls_back_to_translate() -> None:
     assert task_label(None) == DEFAULT_TASK == "translate"
     assert task_label("dub") == "translate"
     assert task_label(7) == "translate"
-    assert gates_for("proofread") == ("no_chatter", "line_parity")
+    assert gates_for("proofread") == ("no_chatter", "script_purity", "line_parity")
     assert gates_for(None) == TASK_GATES["translate"]

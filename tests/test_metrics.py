@@ -84,6 +84,65 @@ def test_script_flags_without_letters() -> None:
     assert flags["length_ratio"] == 0.0
 
 
+# --- script leaks (T616) ---------------------------------------------------
+
+
+def test_script_leaks_standalone_ideograph_is_not_a_mixed_token() -> None:
+    """`mixed_script_tokens` needs a whitespace token; a standalone ideograph scores there 0."""
+    text = "Он открыл 甲 дверь."
+    audit = metrics.script_leaks(text)
+    assert audit.total == 1
+    assert audit.counts["cjk_ideograph"] == 1
+    assert audit.first is not None
+    assert audit.first.kind == "cjk_ideograph"
+    assert audit.first.char == "甲"
+    assert "甲" in audit.first.context
+
+
+def test_script_leaks_replacement_and_control_classes() -> None:
+    replacement = metrics.script_leaks("текст� ещё")
+    assert replacement.counts["replacement"] == 1
+    assert replacement.first is not None and replacement.first.kind == "replacement"
+
+    control = metrics.script_leaks("текст\x07 ещё")
+    assert control.counts["control"] == 1
+    assert control.first is not None and control.first.kind == "control"
+
+
+def test_script_leaks_ignores_newline_tab_and_carriage_return() -> None:
+    """A normal multi-line reply must stay clean: those three are not control characters."""
+    audit = metrics.script_leaks("Первая строка.\nВторая строка.\r\n\tТретья.")
+    assert audit.total == 0
+    assert audit.first is None
+
+
+def test_script_leaks_clean_russian_with_a_latin_brand_is_clean() -> None:
+    audit = metrics.script_leaks("Он включил Revox A77 и прислушался.")
+    assert audit.total == 0
+    assert all(count == 0 for count in audit.counts.values())
+
+
+def test_script_leaks_counts_each_class_and_keeps_the_first_hit() -> None:
+    text = "Надий的手指 甲 � \x07"
+    audit = metrics.script_leaks(text)
+    assert audit.counts["cjk_ideograph"] == 4
+    assert audit.counts["replacement"] == 1
+    assert audit.counts["control"] == 1
+    assert audit.total == 6
+    assert audit.first is not None
+    assert audit.first.index == text.index("的")
+    assert len(audit.first.context) <= 60
+
+
+def test_script_leaks_context_is_about_sixty_characters() -> None:
+    text = "а" * 100 + "甲" + "б" * 100
+    audit = metrics.script_leaks(text)
+    assert audit.first is not None
+    assert 50 <= len(audit.first.context) <= 60
+    assert "甲" in audit.first.context
+
+
+
 # --- glossary -------------------------------------------------------------
 
 

@@ -103,4 +103,38 @@ One GPU job at a time; stop `vllm-coder` for the window and restore it before th
 from any experiment run. Do not weaken an existing gate or change `script_flags`'s four keys to make
 this one green. A ban that cannot quote CJK is a product limitation, not a bug to work around.
 
+## Graded 2026-12-14 17:25 — stage 1 landed; stage 2 is the GPU window
+
+Landed as `feat(eval): script_purity — a CJK leak is a format failure`. Evidence, all reproduced by
+the loop on the main tree, not taken from the child's report:
+
+| file | `script_purity` | leaked cases | chars |
+| --- | --- | --- | --- |
+| `machinum_4b-w4-mixed` | 42/50 | 8 | 27 |
+| `machinum_4b-w4-arm-b` | 45/50 | 5 | 16 |
+| `machinum_4b-w4-arm-a` | 47/50 | 3 | 9 |
+| `machinum_4b-w4-union` | 48/50 | 2 | 6 |
+| `machinum_4b`, `machinum_4b-v3` | 50/50 | 0 | 0 |
+
+- The scan (`scripts/scan-scripts.py`, and an independent loop script) reads **317** `*.jsonl`
+  files under `out/`: 4 with hits, 58 characters total, none outside
+  `out/arena/w9-heldout50/replies/` and none under `out/ruler/`. `290` in the goal above was the
+  count at 11:00; the corpus grew during the day.
+- The gate leaves every number it should leave alone: `w10-heldout50` and `w11-heldout50`
+  `line_parity 44/50`, `terms_block 50/50`, `schema_validity 44/50`, `script_purity 50/50`; the
+  summarize ruler `24/24` counts and `21/24` schema (w10), `23/24` and `20/24` (w11), with
+  `script_purity 24/24`.
+- The four w4 files score `schema_validity 0/50` because they predate `<terms>` and fail
+  `terms_block` on all 50; with `terms_block` held out, schema drops 40 -> 33, 48 -> 43, 12 -> 11,
+  30 -> 29, and each lost case is a leak case. That is the drop the goal asked for, measured on a
+  gate set where it is visible.
+- `tests/fixtures/script-leak/` holds four w4 excerpts and one clean w10 excerpt: red, red, red,
+  red, green. `U+FFFD` reports as `replacement` and not as `fullwidth`; `\n`, `\r`, `\t` and the
+  Latin brand names in the w10 replies stay clean.
+- Suite `1004 passed, 4 skipped`, `ruff check .` clean.
+
+Stage 2 (paired 0xE3–0xED `logit_bias` ban on the leaking tag through `llama-server`) is untouched:
+it needs a GPU window. The row stays `In Progress`.
+
+
 <!-- provenance: measured 2026-12-14 over 290 out/**/*.jsonl files and src/msft/{metrics,evaluate,protocols}.py; source note docs/material/notes/2026-12-13/ru-articles-1119024-1126e7e7.md -->

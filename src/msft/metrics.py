@@ -15,6 +15,7 @@ import math
 import re
 import unicodedata
 from collections import Counter
+from dataclasses import dataclass
 from typing import Any
 
 _TOKEN_RE = re.compile(r"\w+|[^\w\s]")
@@ -136,6 +137,91 @@ def script_flags(reply: str, source: str) -> dict[str, float | int]:
         "source_leak_lines": leaked,
         "length_ratio": round(length_ratio, 4),
     }
+
+
+#: The non-Russian character classes `script_leaks` counts, in reporting order.
+SCRIPT_LEAK_CLASSES = (
+    "cjk_ideograph",
+    "kana",
+    "hangul",
+    "cjk_punctuation",
+    "fullwidth",
+    "replacement",
+    "control",
+)
+
+#: Codepoint ranges per class. ``control`` is separate because it excludes newline-like chars.
+_SCRIPT_LEAK_RANGES: tuple[tuple[str, tuple[tuple[int, int], ...]], ...] = (
+    (
+        "cjk_ideograph",
+        ((0x3400, 0x4DBF), (0x4E00, 0x9FFF), (0xF900, 0xFAFF), (0x20000, 0x2FA1F)),
+    ),
+    ("kana", ((0x3040, 0x30FF), (0x31F0, 0x31FF))),
+    ("hangul", ((0x1100, 0x11FF), (0x3130, 0x318F), (0xAC00, 0xD7AF))),
+    ("cjk_punctuation", ((0x3000, 0x303F),)),
+    ("fullwidth", ((0xFF00, 0xFFEF),)),
+    ("replacement", ((0xFFFD, 0xFFFD),)),
+)
+
+
+def _leak_class(ch: str) -> str | None:
+    """The non-Russian script class of one character, or None when it is ordinary text."""
+    code = ord(ch)
+    if (code < 0x20 and ch not in "\n\r\t") or 0x7F <= code <= 0x9F:
+        return "control"
+    for name, ranges in _SCRIPT_LEAK_RANGES:
+        if any(low <= code <= high for low, high in ranges):
+            return name
+    return None
+
+
+@dataclass(frozen=True)
+class ScriptLeak:
+    """The first non-Russian character in a text, with the characters around it."""
+
+    char: str
+    index: int
+    kind: str
+    context: str
+
+
+@dataclass(frozen=True)
+class ScriptAudit:
+    """Per-class counts of non-Russian characters in a text, and the first one found."""
+
+    counts: dict[str, int]
+    first: ScriptLeak | None
+
+    @property
+    def total(self) -> int:
+        """Every non-Russian character the text carries."""
+        return sum(self.counts.values())
+
+
+def script_leaks(text: str, *, context: int = 60) -> ScriptAudit:
+    """Count CJK, replacement and control characters in a text and return the first with context.
+
+    ``script_flags.mixed_script_tokens`` only sees a whitespace token that mixes two scripts, so
+    a standalone ideograph, U+FFFD or a control character scores zero there. This counts each
+    class directly. Newline, carriage return and tab are not control characters here: a normal
+    multi-line reply must stay clean.
+    """
+    counts = {name: 0 for name in SCRIPT_LEAK_CLASSES}
+    first: ScriptLeak | None = None
+    half = max(context, 0) // 2
+    for index, ch in enumerate(text):
+        kind = _leak_class(ch)
+        if kind is None:
+            continue
+        counts[kind] += 1
+        if first is None:
+            first = ScriptLeak(
+                char=ch,
+                index=index,
+                kind=kind,
+                context=text[max(0, index - half) : index + half],
+            )
+    return ScriptAudit(counts=counts, first=first)
 
 
 def glossary_hits(reply: str, terms: list[dict[str, str]]) -> float | None:

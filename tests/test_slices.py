@@ -443,6 +443,7 @@ def test_fixture_cases_parse_through_the_gates(tmp_path: Path) -> None:
     gates = {gate.gate: gate for gate in run_gates(predictions)}
     assert set(gates) == {
         "no_chatter",
+        "script_purity",
         "xml_shape",
         "properties_shape",
         "line_parity",

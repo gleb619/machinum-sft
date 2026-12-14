@@ -45,19 +45,21 @@ RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
 #: (2026-11-28): the gold reference of every non-translate protocol failed ``terms_block`` 24/24
 #: and therefore ``schema_validity`` 0/24 — a contract those protocols were never asked for.
 #: ``schema_validity`` is absent here on purpose: it is the roll-up over whichever checks apply.
+#: ``script_purity`` is universal: a reply is Russian text or it is not, whatever its task.
 TASK_GATES: dict[str, tuple[str, ...]] = {
     "translate": (
         "no_chatter",
+        "script_purity",
         "xml_shape",
         "properties_shape",
         "line_parity",
         "second_line_content",
         "terms_block",
     ),
-    "summarize": ("no_chatter", "item_count", "summary_ratio"),
-    "ner": ("no_chatter",),
-    "proofread": ("no_chatter", "line_parity"),
-    "typofix": ("no_chatter", "line_parity"),
+    "summarize": ("no_chatter", "script_purity", "item_count", "summary_ratio"),
+    "ner": ("no_chatter", "script_purity"),
+    "proofread": ("no_chatter", "script_purity", "line_parity"),
+    "typofix": ("no_chatter", "script_purity", "line_parity"),
 }
 
 #: Task a case is scored as when its ``task`` is missing or not one of the protocols.

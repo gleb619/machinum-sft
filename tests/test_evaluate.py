@@ -665,3 +665,69 @@ def test_second_line_content_is_not_scored_for_summarize(tmp_path: Path) -> None
     gates = by_gate(run_gates(write_predictions(tmp_path, [row])))
     assert gates["second_line_content"].value is None
     assert gates["schema_validity"].passed is True
+
+
+# --- script purity (T616) --------------------------------------------------
+#
+# `script_flags.mixed_script_tokens` saw only a whitespace token that mixes scripts, so a
+# standalone ideograph, U+FFFD or a control character scored zero and no gate read it. The four
+# w4 reply files carry real mid-word insertions; `tests/fixtures/script-leak/` keeps an excerpt.
+
+FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "script-leak"
+
+
+@pytest.mark.parametrize(
+    ("reply", "kind"),
+    [
+        ("Мира открыла дверь 甲 и вошла.", "cjk_ideograph"),
+        ("Мира открыла дверь � и вошла.", "replacement"),
+        ("Мира открыла дверь \x07 и вошла.", "control"),
+    ],
+)
+def test_non_russian_script_fails_script_purity(
+    tmp_path: Path, reply: str, kind: str
+) -> None:
+    row = record(reply, PLAIN_PROMPT)
+    _, outcomes = _evaluate_case(row, 1)
+    ok, detail = outcomes["script_purity"]
+    assert ok is False
+    assert kind in detail
+    gates = by_gate(run_gates(write_predictions(tmp_path, [row])))
+    assert gates["script_purity"].passed is False
+    assert gates["schema_validity"].passed is False
+
+
+def test_clean_two_line_russian_passes_script_purity() -> None:
+    reply = "Мира открыла дверь и вошла.\nПотом она закрыла её за собой."
+    _, outcomes = _evaluate_case(record(reply, PLAIN_PROMPT), 1)
+    assert outcomes["script_purity"] == (True, "no non-Russian script characters")
+
+
+def test_latin_brand_name_passes_script_purity() -> None:
+    reply = "Он включил Revox A77 и прислушался к ленте."
+    _, outcomes = _evaluate_case(record(reply, PLAIN_PROMPT), 1)
+    assert outcomes["script_purity"][0] is True
+
+
+@pytest.mark.parametrize("task", ["translate", "summarize", "ner", "proofread", "typofix"])
+def test_script_purity_is_scored_for_every_task(task: str) -> None:
+    """A reply is Russian text or it is not: the gate never reports "not applicable"."""
+    _, outcomes = _evaluate_case(
+        record("Чистый русский текст.", PLAIN_PROMPT, task=task), 1
+    )
+    assert outcomes["script_purity"][0] is True
+
+
+@pytest.mark.parametrize(
+    "name", ["w4-mixed.txt", "w4-arm-b.txt", "w4-arm-a.txt", "w4-union.txt"]
+)
+def test_leaking_excerpts_fail_script_purity(name: str) -> None:
+    reply = (FIXTURE_DIR / name).read_text(encoding="utf-8")
+    ok, detail = _evaluate_case(record(reply, PLAIN_PROMPT), 1)[1]["script_purity"]
+    assert ok is False, name
+    assert "cjk_ideograph" in detail, detail
+
+
+def test_clean_excerpt_passes_script_purity() -> None:
+    reply = (FIXTURE_DIR / "clean-w10.txt").read_text(encoding="utf-8")
+    assert _evaluate_case(record(reply, PLAIN_PROMPT), 1)[1]["script_purity"][0] is True
