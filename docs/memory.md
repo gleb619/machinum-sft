@@ -491,3 +491,21 @@ for the next round; the next attempt needs a bigger corpus or a task the base de
   `docker exec ollama ollama stop <tag>` per resident row, polled to empty with a 120 s deadline,
   then `docker start`.
 
+
+## 2026-12-14 — a forced line count is bought with junk, not with a split (measured)
+
+- **An exact-line-count GBNF makes this 4B fake the split.** `grammar` (2 lines, `<` excluded) took
+  the six failing heldout-50 translate cases from 0/6 to 5/6 `line_parity`, and the gained line was
+  `[bracketed] system messages bracketed.` or `[terms][]`; `grammar_cyr` (each line starts with a
+  Cyrillic letter) reached 6/6 with 0 weak-Cyrillic lines and still 1/6 genuine second lines — the
+  rest were a verbatim duplicate of line 1 (similarity 0.98) or a sentence about the translation
+  (`Всё, что было в оригинале, было переведено на русский язык.`). Grade the second line's content
+  against the source paragraph (similarity, length ratio, meta phrase), never the count. T619.
+- **`weak_cyr_lines` was the only gate that saw it**, and `msft eval` did not score it: a count
+  check and a script check both pass a duplicate line. When a decode lever moves a count gate, read
+  the rows before quoting the count.
+- **Temp 0 with a grammar is not deterministic.** The same plain-grammar probe on `book2-c12-1`
+  returned 1 line + 2 `<terms>` blocks at 13:00 and 2 lines + 0 terms at 13:29, same flags, fresh
+  container. Quote a paired arm, not one probe.
+- **A preflight that exits on one case's miss spends a GPU window on zero rows.** The 13:00 round
+  aborted before its first case; it now logs the miss and scores that case like any other.
