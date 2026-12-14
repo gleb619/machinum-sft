@@ -514,3 +514,12 @@ for the next round; the next attempt needs a bigger corpus or a task the base de
   `In Progress` there, `main` still says `Backlog`, and the edit either rides the agent's branch or
   is lost when the worktree is removed. Run every board command from the main checkout and check
   `git status` in both trees after it.
+- **A second GPU service on one card is enough to kill the vLLM 64k start, and `docker ps` shows
+  neither.** `bi-video-transcribe` holds 3882 MiB on card 0 on the box; `vllm-coder` then dies 90 s
+  after `docker start` with `3.5 GiB KV cache is needed … available KV cache memory (0.11 GiB) …
+  estimated maximum model length is 1984`, which reads like a context limit and is a free-VRAM
+  fact. Check `docker exec ollama nvidia-smi --query-compute-apps=pid,used_memory` before touching
+  any `--max-model-len`, and recover the lane on the llama.cpp engine
+  (`~/WORKSPACE/lane.sh llamacpp`, `-c 32768`) instead of leaving `:5013` dead: its weights split
+  across both cards and fit beside the 3.9 GB. Prove the recovery with a completion plus `/props`,
+  and note that pi's `contextWindow: 65536` no longer matches a 32k server. T622.
