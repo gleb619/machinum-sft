@@ -85,5 +85,17 @@ tests) and `scripts/prove-repair.py` landed. Measured on the recorded rows, main
 sentence end whose position is within 0.107 of the source's own break fraction.
 
 The surviving w10 content failure is `book2-c7-1`, answered entirely in English — a
-non-translation, not a merge (T621). Step 3 (the same repair in the `machinum-pipeline` translate
-stage) is not started: it is a TypeScript change in the other repo.
+non-translation, not a merge (T621).
+
+## Step 3 closed, 2026-12-14 18:00 — no product route exists
+
+The plan's step 3 assumed the product sends a two-paragraph plain request and can accept a one-line
+reply. It does not: plain mode is one paragraph per request (`llm.format.plain.md:3`,
+`chapter.ts:49-66`), and block mode refuses a fused entry into `fallbackLines`
+(`lines.ts:192-196`, `430-432`). A merged paragraph therefore never reaches `chapters/ru/`; it costs
+a request. Evidence in `docs/run-2026-12-14.md` §17. `split_merged_paragraphs` stays landed and
+tested; its remaining route is to split a fused block entry so it delivers the ids it swallowed,
+and T7 step 5 prices that.
+
+Row closed `Done`: the repair exists, its parity proof is on the record, and the step that would
+have wired it into the product is refuted rather than pending.

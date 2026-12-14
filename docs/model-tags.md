@@ -55,6 +55,12 @@ fails **the same six heldout-50 cases, case for case** as the control — 44/50 
 translate weight is not the line-parity lever; the merge is a decode defect (T65). The GGUF is
 `2 635 701 120 B`, w10's size to the byte, and the tag stays served as a measured loser.
 
+The `heldout-50` parity column grades a prompt the product never sends: all 50 cases are two- or
+three-paragraph plain units, while the product translates one paragraph per request and refuses a
+fused block entry into `fallbackLines` (`docs/run-2026-12-14.md` §17, `chapter.ts:49-66`,
+`lines.ts:192-196`). Read the column as paragraph-break retention, not as a product defect. T7
+replaces it with a block-shaped ruler.
+
 
 | tag | role | id | size | what it is | corpus | how it was made |
 | --- | --- | --- | --- | --- | --- | --- |

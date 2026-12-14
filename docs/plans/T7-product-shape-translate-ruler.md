@@ -1,0 +1,75 @@
+# T7 — grade translate parity in the product's own request shape
+
+## Keywords
+
+Keywords: translate, eval, ruler, line-parity, block-mode, docs/eval/block-50.jsonl,
+src/msft/evaluate.py (block_id_coverage), src/msft/probe.py (per-case system/mode),
+packages/tools/src/normalization/translation-stage/lines.ts
+
+## Time
+
+Planned: 60m
+
+## Goal
+
+Replace the translate promotion axis that grades paragraph-break preservation on a prompt the
+product never sends with a gate that measures the defect the product actually pays for: an id block
+whose entries fuse.
+
+## State at 2026-12-14 18:00 (measured, no GPU)
+
+- `docs/eval/heldout-50.jsonl` is **50 cases, 49 with two paragraphs, 1 with three, 0
+  single-paragraph**; `out/eval/heldout-50/build_cases.py` builds each window as two consecutive
+  paragraphs joined with `\n`.
+- The product's plain mode is one paragraph per request: `llm.format.plain.md:3` says "The text is
+  provided as a single unit (one line or paragraph)", and `translateTaggedChapter` makes every
+  non-empty source line one job (`chapter.ts:49-66`).
+- Block mode groups consecutive lines into one xml request with `<id>`s (`chapter.ts:93`), and a
+  fused entry is refused: `candidateLine` returns `undefined` for a value containing `\n`
+  (`lines.ts:192-196`), and the line is charged to `fallbackLines` (`lines.ts:430-432`).
+- So a merged paragraph cannot reach `chapters/ru/`; it costs one extra request. Measured on a real
+  arm, ch13 of `t577a1`: `retry=skip:block-id-set`, `calls=8 fallbackLines=4`
+  (`docs/run-2026-12-07.md:155`).
+- Consequence: the six heldout-50 parity failures are an off-protocol probe result, not a product
+  text defect. T618 step 3 has no product route as written, and T585/T615/T65 were spent on this
+  axis (`docs/run-2026-12-14.md` §17).
+
+## Steps
+
+1. Builder `scripts/build-block-cases.py`, offline: windows of 3 consecutive paragraphs from the
+   21 book2 chapters, user turn rendered exactly as the product's xml mode (one
+   `<result><id>N</id><origin>…</origin></result>` per line), system = the xml render of
+   `out/eval/product-translate-system.txt`, one case per window with `expected_ids: [1,2,3]`.
+   Deterministic and pinned: two runs must print the same sha256. Output `docs/eval/block-50.jsonl`
+   (tracked).
+2. Probe: carry `system` and `mode` per case; a case carrying them overrides the run-level
+   `--system`, so one probe run grades block cases beside plain ones.
+3. Gate `block_id_coverage` in `GATES` and in `TASK_GATES["translate"]`: a reply must carry exactly
+   the ids the case asked for, each `<translated>` value on a single line. A missing, duplicate,
+   renumbered or multi-line entry fails and names the id. The gate reports `None` when the case has
+   no `expected_ids`, so stored plain predictions keep their numbers.
+4. Offline proof, no GPU and no requests: `msft eval` on the stored w10 and w11 predictions reports
+   `block_id_coverage` not applicable on all 50 and leaves the numbers unchanged (44/50 parity,
+   50/50 terms, 44/50 schema); a stub reply with one fused entry fails, one with three entries
+   passes, a renumbered id fails.
+5. Grade `machinum:4b-w10-counts` on block-50 in a GPU window and quote the coverage with the
+   per-case failures.
+
+## Done when
+
+- The gate sits in both tuples and step 4 holds on the stored arms.
+- Two builder runs produce the same sha256.
+- One real arm's coverage is quoted with its command and its failing cases.
+
+## Stopping number
+
+- Coverage **>= 47/50** on the promoted tag says fusion is not a product cost on this book.
+- Below that the cost is real: T618's splitter gets its route inside block reply handling, graded
+  as `fallbackLines` per chapter.
+- Refuted if the block-shaped prompt moves nothing: identical coverage to the plain arm would say
+  the shape is irrelevant, and the row closes with that number.
+
+## Rules
+
+No GPU and no requests in steps 1-4; no training. The agent does not commit; the loop gates and
+commits.
