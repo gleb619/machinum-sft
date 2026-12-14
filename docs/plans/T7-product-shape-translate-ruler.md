@@ -73,3 +73,16 @@ whose entries fuse.
 
 No GPU and no requests in steps 1-4; no training. The agent does not commit; the loop gates and
 commits.
+
+## State at 2026-12-14 18:45 (dispatched)
+
+- `docs/eval/block-system.xml.txt` (tracked, 2501 B, sha256 `987b3995…`) is the product's real
+  xml-mode system render from
+  `machinum-pipeline/samples/sample2-practical/.mt-translate-chapters-EPT6WI/.mt-translate-prompts.jsonl`
+  (3194 B, `0231d08a…`), with the chapter-summary slot and the glossary-terms slot removed and the
+  per-request id count replaced by `{{N}}`.
+- Steps 1-4 went to `at -a ds-code` in worktree `machinum-sft-T7-block50`, run
+  `black-sharp-ton618-7ax44`, scope the builder, `evaluate.py`, `protocols.py`, `probe.py` and the
+  tests; no commit from the agent.
+- Block cases carry `expected_ids` and no `expected_lines`/`source`, so `line_parity` and
+  `second_line_content` stay not-applicable on them and the new gate is the only line check.
