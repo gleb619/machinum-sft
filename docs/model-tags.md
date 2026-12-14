@@ -32,7 +32,9 @@ Two limits come with it. The tag holds the count only on the json notes route, w
 selects by default (`MT_SUMMARY_NOTES_COUNT=6` unless overridden; `bullets` keeps the old route)
 — `docs/model-roles.md`, "How to wire it". And `writeSummaries` caps a summary at 25 % of the
 chapter body (R6), which puts the legal count at N ≈ 6–8 on 682–905-word chapters; N=10 died at
-202 words against a 170-word cap (T611).
+202 words against a 170-word cap (T611). The ruler's eight held-out chapters — 4, 8, 11, 12, 16,
+17, 19, 21 (see `--print-markers`) — must be listed in `data.exclude_context_markers` by any arm
+graded on it, or the arm trains on the chapters it is scored against.
 
 Not promoted, measured: `machinum:4b-w8w10-soup` (`a37ac1a1150a`), a rank-32 average of the two
 deltas, graded **10/18** (T602). Revert = point `MT_OLLAMA_MODEL` back at `machinum:4b-w8-misc`;
