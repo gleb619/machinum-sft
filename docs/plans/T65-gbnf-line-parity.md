@@ -4,29 +4,64 @@
 
 Keywords: gbnf, line-parity, constrained-decoding, llama.cpp, eval
 
-
 ## Time
 
 Planned: 1h
 
 ## Goal
 
-Measure whether a per-request GBNF that forces one `<result>` block per input line raises
-`line_parity` on the cases that fail it, without costing chrF.
+Measure whether a per-request GBNF that forces one output line per input line raises
+`line_parity` on the cases that fail it, without losing the trailing `<terms>` block or the
+translation's content.
+
+## State at 2026-12-14 09:10 (measured, not assumed)
+
+T615 refuted the data lever: `machinum:4b-w11-linevol` fails the **same six** held-out-50 cases as
+the w10 control, case for case — `book2-c1-2, c8-2, c9-1, c12-1, c12-2, c18-1`. Every one is a
+2-line passage answered with 1 line (`expected 2 line(s), got 1` after `_split_terms` drops the
+`<terms>` block). Both arms: `line_parity 44/50`, `terms_block 50/50`. Decode is the remaining
+lever, so this row is the next experiment.
+
+The row's original "12 failing cases" is superseded; the failing set is six.
 
 ## Steps
 
-1. Take the 12 held-out-50 cases where `line_parity` fails for `machinum:4b` and write them to
-   `docs/material/.state/t65-cases.jsonl` (git-ignored).
-2. Serve `machinum:4b` on llama.cpp with `--grammar-file` (Ollama honours `format`/GBNF on
-   `/api/generate`; use the native API, not the OpenAI-compatible path).
-3. Run each case twice at temperature 0, `think: false`: free, and behind the grammar that pins
-   the block count to `expected_lines` and requires the closing tag.
-4. Score both arms with `msft eval --predictions` and compare `line_parity`, `terms_block`, chrF.
+1. Serve the same artefact the `machinum:4b-w10-counts` tag holds
+   (`/share/machinum-sft-out/w10-counts/model-machinum-4b-w10-counts.gguf`, 2 635 701 120 B, equal to
+   the tag's blob) on `llama.cpp:full-cuda` with `-ngl 99 -np 1 --jinja -c 8192`. Co-residency with
+   `vllm-coder` fails (T604: `cudaMalloc failed` for a 112 MiB buffer at 14.3 GiB/card), so the
+   window stops the lane and restores it under a `trap`.
+2. Paired design on **one engine**, so no engine difference can be credited to the grammar:
+   - `free` — the product plain-mode render (`out/agent-reports/C-prompt/current-render.txt`), no constraint.
+   - `grammar` — the same request with a GBNF pinning exactly `expected_lines` non-empty lines plus
+     one trailing `<terms>…</terms>` block.
+   Yesterday's ollama arm (44/50) is the cross-engine anchor; it is not re-measured.
+3. Preflight each run: worker queue `pending 0 running 0`, lane `running`, one 1-line grammar request
+   parsed before the 100-case round (an invalid GBNF fails on case 1 and the trap restores the lane).
+4. Score with `msft eval --predictions` per arm, and with the round's own metric: `mean_break_delta`
+   (distance between the source's line break and the reply's, as a share of text) and
+   `mean_body_chars`. The scorer was calibrated offline: run on yesterday's ollama predictions it
+   reproduces `44/50`, `50/50`, `mean_break_delta 0.0225` — the numbers in `docs/run-2026-12-14.md` §3.
+
+Prepared runner: `out/ruler/t65-round.py` (git-ignored; `--grammar-only` prints the GBNF, plain run
+is a dry run). Window: the weekday's single GPU window, 13:00–14:00.
 
 ## Done when
 
-- Two prediction files exist and both pass through `msft eval`.
-- The table in `out/weekend/T65/RESULT.md` reports the paired pass counts and the chrF delta.
-- A grammar arm that raises parity and holds chrF is a candidate for the product path; a grammar
-  arm that raises parity and drops chrF is recorded as a content problem, not a format fix.
+- `out/ruler/<stamp>-t65/{free,grammar}-predictions.jsonl` and `{free,grammar}-eval.txt` exist.
+- `summary.json` carries both arms' `line_parity`, `terms_block`, `mean_break_delta`, `mean_body_chars`.
+- The lane is back: `running/healthy`, a real completion, per-card RSS in the journal.
+
+## Stopping number
+
+A grammar arm is a **candidate** when `line_parity >= 49/50` (at least 5 of the 6 previously failing
+cases recovered), `terms_block 50/50`, `mean_break_delta <= 0.0225` (no worse than the free arm) and
+`mean_body_chars >= 0.90` of the free arm — forced breaks at the wrong place show up as break delta,
+and dropped content as fewer characters.
+
+It is **refuted** when `line_parity <= 46/50`, or when parity rises but `mean_break_delta > 0.0225`
+or `mean_body_chars < 0.90` of free: that is a format trick costing translation, not a fix.
+
+## Rules
+
+One GPU job; the queue must be idle; the experiment run does not commit; `RESULT: done|failed`.
