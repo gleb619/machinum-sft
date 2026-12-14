@@ -103,3 +103,88 @@ def test_probe_carries_body_words_so_the_summary_ratio_gate_runs(
     ratio = next(gate for gate in result["gates"] if gate["gate"] == "summary_ratio")
     assert ratio["detail"] != "not applicable in any case"
     assert ratio["value"] == 1.0
+
+
+SOURCE_PASSAGE = (
+    "The archive stood above the harbor, and the rain came sideways off the bay.\n"
+    "Nadia heard the boots on the stairs before she saw the coat, and set the reel down."
+)
+
+
+def test_probe_stamps_the_source_so_the_second_line_gate_runs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A dropped `source` disables `second_line_content`; the user turn is the passage to judge."""
+    cases = write_cases(
+        tmp_path,
+        [
+            {
+                "case": "t1",
+                "task": "translate",
+                "prompt": SOURCE_PASSAGE,
+                "expected_lines": 2,
+            }
+        ],
+    )
+    duplicate = "Один и тот же абзац целиком.\nОдин и тот же абзац целиком.\n<terms>[]</terms>"
+    install(monkeypatch, {SOURCE_PASSAGE: duplicate})
+    result = probe.run("http://ollama.test:11434", "m:1", cases, system="sys")
+    written = [
+        json.loads(line)
+        for line in Path(result["predictions"]).read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert written[0]["source"] == SOURCE_PASSAGE
+    content = next(gate for gate in result["gates"] if gate["gate"] == "second_line_content")
+    assert content["detail"] != "not applicable in any case"
+    assert content["passed"] is False
+    assert "repeats the first" in content["detail"]
+
+
+def test_probe_keeps_an_explicit_source_and_leaves_other_tasks_without_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An explicit `source` outranks the prompt, and a summary turn is not a source passage."""
+    cases = write_cases(
+        tmp_path,
+        [
+            {
+                "case": "t1",
+                "task": "translate",
+                "prompt": "Translate the passage.",
+                "source": SOURCE_PASSAGE,
+                "expected_lines": 2,
+            },
+            {
+                "case": "s1",
+                "task": "summarize",
+                "prompt": "Sum up the chapter.",
+                "expected_lines": 2,
+            },
+        ],
+    )
+    install(
+        monkeypatch,
+        {
+            "Translate the passage.": "Первый абзац.\nВторой абзац.\n<terms>[]</terms>",
+            "Sum up the chapter.": "- one\n- two",
+        },
+    )
+    result = probe.run("http://ollama.test:11434", "m:1", cases, system="sys")
+    written = [
+        json.loads(line)
+        for line in Path(result["predictions"]).read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert written[0]["source"] == SOURCE_PASSAGE
+    assert "source" not in written[1]
+
+
+def test_source_passage_never_invents_a_passage_for_another_task() -> None:
+    """Only a translate case falls back to its user turn; every other task reports no source."""
+    assert probe.source_passage({"task": "translate"}, "passage") == "passage"
+    assert probe.source_passage({"task": "summarize"}, "chapter") is None
+    assert probe.source_passage({}, "passage") == "passage"
+    explicit = probe.source_passage({"source": "explicit", "task": "summarize"}, "chapter")
+    assert explicit == "explicit"
+    assert probe.source_passage({"source": "   "}, "passage") == "passage"

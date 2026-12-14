@@ -501,6 +501,13 @@ for the next round; the next attempt needs a bigger corpus or a task the base de
   rest were a verbatim duplicate of line 1 (similarity 0.98) or a sentence about the translation
   (`Всё, что было в оригинале, было переведено на русский язык.`). Grade the second line's content
   against the source paragraph (similarity, length ratio, meta phrase), never the count. T619.
+- **A gate disabled on the writer side reads as a passing gate.** `second_line_content` returns
+  `None` when a predictions row has no `source`, and `msft probe` carried
+  `("expected_lines", "body_words", "task")` and dropped it, so a probe run reported "not applicable
+  in any case" on all 50 heldout rows while the same rows through `msft eval` graded 43/50. Every
+  gate that reads a case field needs that field on the writer *and* a test that the gate's verdict
+  changes when the reply is bad. Replayed w10 through a stub server: parity unchanged 44/50, schema
+  44/50 -> 43/50 once the gate ran. T624.
 - **`weak_cyr_lines` was the only gate that saw it**, and `msft eval` did not score it: a count
   check and a script check both pass a duplicate line. When a decode lever moves a count gate, read
   the rows before quoting the count.

@@ -28,6 +28,20 @@ One case of fifty in one arm; zero in the other; both arms were asked the same p
 temperature 0 with `think: false`. The record carries `expected_lines 2` and a 680-character
 two-paragraph English source, so the shape is an ordinary translate case, not an outlier length.
 
+## Step 1 done 2026-12-14 16:45 — the case is not long, and its body is a copy of the source
+
+Offline over the 50 recorded cases of both arms (no GPU, no requests): prompt chars min 142 /
+median 621 / max 854, and `book2-c7-1` at 680 sits at rank 16 of 50, so hypothesis 2 (a long passage
+makes the model quote) does not hold. The w10 reply body is a copy of its source —
+`difflib` similarity to the prompt 0.987, Cyrillic share 0.015 — while w11 on the same prompt reads
+similarity 0.056, Cyrillic 0.978. Exactly one case per arm falls under a 0.5 Cyrillic share, and it
+is the same case only in w10.
+
+What remains is hypothesis 1 against hypothesis 3: a 10-replay window per arm, one GPU window, no
+training. The retry rule the product would need is already expressible — a body at 0.9+ similarity
+to the source with a Cyrillic share under 0.5 is a non-translation — and `second_line_content`
+already fails on the share alone.
+
 ## Hypotheses, in test order
 
 1. **Sampling noise on a MoE at temperature 0.** Replay the one case 10 times per arm on the same

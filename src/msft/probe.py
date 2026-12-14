@@ -18,6 +18,7 @@ from typing import Any
 
 from msft.config import MsftError, redact
 from msft.evaluate import run_gates
+from msft.protocols import task_label
 
 SYSTEM_PROMPT = "Translate English prose into Russian. Reply with the translation only."
 REQUEST_TIMEOUT_S = 120
@@ -92,6 +93,20 @@ def _prompt(record: dict[str, Any]) -> str | None:
     return None
 
 
+def source_passage(record: dict[str, Any], prompt: str) -> str | None:
+    """The passage a reply must translate: the case's own ``source``, else a translate user turn.
+
+    `second_line_content` reads ``source`` and grades nothing without it, so a probe that drops
+    the field reports the gate as not applicable on every case.
+    """
+    source = record.get("source")
+    if isinstance(source, str) and source.strip():
+        return source
+    if task_label(record.get("task")) == "translate":
+        return prompt
+    return None
+
+
 def _load_cases(path: Path) -> list[dict[str, Any]]:
     """Read a JSONL cases file; a bad line becomes a record that fails every gate."""
     cases: list[dict[str, Any]] = []
@@ -151,6 +166,9 @@ def run(
         for carried in CARRIED_FIELDS:
             if carried in record:
                 row[carried] = record[carried]
+        source = source_passage(record, prompt)
+        if source is not None:
+            row["source"] = source
         try:
             data = _post_json(url, build_request(model, prompt, system), timeout)
             row["reply"] = _reply(data)
