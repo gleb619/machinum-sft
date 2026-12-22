@@ -168,5 +168,12 @@ container and restore the lane with a real completion in `finally`.
 
 Box left as found after the preflight (`t616-probe` removed, `vllm-coder` never stopped).
 
+Stub proof of the round script (`out/ruler/t616-round-offline.py`, 2026-12-22 11:15):
+`run_arm` against a local stub on :18099 wrote rows with 0, 1, 2, 3 and 4 lines on disk before
+each call (5/5 rows), aborted at 3 of 5 on consecutive 500s, asked nothing past the deadline,
+sent `temperature 0`, `seed 7`, `max_tokens 4096`, `reasoning_effort none` and the logit_bias
+map in the banned arm, and omitted `logit_bias` in the unbanned arm. The w4-mixed blob is
+516 778 592 B (the 0.8B w4 arm, not a 4B); `/var2` shows 223 GB free.
+
 
 <!-- provenance: measured 2026-12-14 over 290 out/**/*.jsonl files and src/msft/{metrics,evaluate,protocols}.py; source note docs/material/notes/2026-12-13/ru-articles-1119024-1126e7e7.md -->
