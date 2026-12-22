@@ -188,6 +188,8 @@ def test_source_passage_never_invents_a_passage_for_another_task() -> None:
     explicit = probe.source_passage({"source": "explicit", "task": "summarize"}, "chapter")
     assert explicit == "explicit"
     assert probe.source_passage({"source": "   "}, "passage") == "passage"
+    block = {"task": "translate", "expected_ids": [1, 2, 3]}
+    assert probe.source_passage(block, "<context><result><id>1</id><origin>hi</origin>") is None
 
 
 def test_probe_uses_a_case_system_and_carries_mode_and_expected_ids(
@@ -227,3 +229,38 @@ def test_probe_uses_a_case_system_and_carries_mode_and_expected_ids(
     assert written[0]["prompt_logged"] == "BLOCK CONTEXT"
     assert "mode" not in written[1]
     assert "expected_ids" not in written[1]
+
+
+def test_probe_carries_expect_terms_false_so_the_gate_is_not_applicable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A block reply carries no <terms> block, so the case's flag must reach the gate."""
+    cases = write_cases(
+        tmp_path,
+        [
+            {
+                "case": "b1",
+                "task": "translate",
+                "mode": "xml",
+                "prompt": "BLOCK CONTEXT",
+                "expected_ids": [1, 2],
+                "expect_terms": False,
+            }
+        ],
+    )
+    reply = (
+        "<result><id>1</id><translated>Раз.</translated></result>\n"
+        "<result><id>2</id><translated>Два.</translated></result>"
+    )
+    install(monkeypatch, {"BLOCK CONTEXT": reply})
+    result = probe.run("http://ollama.test:11434", "m:1", cases, system="sys")
+    written = [
+        json.loads(line)
+        for line in Path(result["predictions"]).read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert written[0]["expect_terms"] is False
+    gates = {gate["gate"]: gate for gate in result["gates"]}
+    assert gates["terms_block"]["passed"] is True
+    assert gates["terms_block"]["detail"] == "not applicable in any case"
+    assert gates["block_id_coverage"]["passed"] is True

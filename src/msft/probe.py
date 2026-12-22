@@ -24,7 +24,14 @@ SYSTEM_PROMPT = "Translate English prose into Russian. Reply with the translatio
 REQUEST_TIMEOUT_S = 120
 PREDICTIONS_NAME = "probe-predictions.jsonl"
 #: Case fields the gates read from a predictions row; a dropped one silently disables its gate.
-CARRIED_FIELDS = ("expected_lines", "body_words", "task", "expected_ids", "mode")
+CARRIED_FIELDS = (
+    "expected_lines",
+    "body_words",
+    "task",
+    "expected_ids",
+    "mode",
+    "expect_terms",
+)
 
 
 def _log(message: str) -> None:
@@ -97,11 +104,14 @@ def source_passage(record: dict[str, Any], prompt: str) -> str | None:
     """The passage a reply must translate: the case's own ``source``, else a translate user turn.
 
     `second_line_content` reads ``source`` and grades nothing without it, so a probe that drops
-    the field reports the gate as not applicable on every case.
+    the field reports the gate as not applicable on every case. A block case's user turn is an
+    id block, not a passage pair, so it carries no source: its gate is `block_id_coverage`.
     """
     source = record.get("source")
     if isinstance(source, str) and source.strip():
         return source
+    if record.get("expected_ids"):
+        return None
     if task_label(record.get("task")) == "translate":
         return prompt
     return None
