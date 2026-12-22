@@ -20,6 +20,7 @@ summarize count, and the count is the axis that matters for the product:
 | same ruler, guarded json route (T608) | **18/18**, 3.41 s mean, zero retries | not run — it fails the route |
 | `docs/eval/heldout-50.jsonl` (parity · terms · schema) | 44/50 · **50/50** · 44/50 | 44/50 · 49/50 · 43/50 |
 | `docs/eval/block-50.jsonl` (3-id block, `block_id_coverage`) | **50/50** | 50/50 |
+| `docs/eval/block6-50.jsonl` (6-id block = the product's `blockLines: 6`) | **50/50** | 50/50 (base is 50/50 too) |
 | product stage, 21 book2 chapters, N=6 (T609) | **21/21 exact**, 66 s, zero retries, max R6 0.216 | `expected 10 notes, got 15`, then `got 38` |
 
 The 24-case ruler's eight held-out chapters (4, 8, 11, 12, 16, 17, 19, 21) are inside w10's own
