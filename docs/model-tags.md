@@ -19,7 +19,15 @@ summarize count, and the count is the axis that matters for the product:
 | `docs/eval/summarize-holdout.jsonl`, re-based N 6/8/10, free decode (18 cases, superseded) | counts 18/18, R6 15/18 | counts 13/18, R6 14/18 |
 | same ruler, guarded json route (T608) | **18/18**, 3.41 s mean, zero retries | not run — it fails the route |
 | `docs/eval/heldout-50.jsonl` (parity · terms · schema) | 44/50 · **50/50** · 44/50 | 44/50 · 49/50 · 43/50 |
+| `docs/eval/block-50.jsonl` (3-id block, `block_id_coverage`) | **50/50** | 50/50 |
 | product stage, 21 book2 chapters, N=6 (T609) | **21/21 exact**, 66 s, zero retries, max R6 0.216 | `expected 10 notes, got 15`, then `got 38` |
+
+The 24-case ruler's eight held-out chapters (4, 8, 11, 12, 16, 17, 19, 21) are inside w10's own
+training set: `data/slices/w10/summaries.jsonl` carries all 21 chapters and the w10 config lists
+`exclude_cases` but no `exclude_context_markers`, so 126 rows of those chapters survive the build
+and 16 of the 24 ruler prompts are byte-identical to slice prompts (T631). Read the count cell as
+format retention, not as a held-out measurement; the next summarize arm carries the markers and is
+the first honest held-out count.
 
 The 18-case rows were measured while the ruler's chapters were still inside the arm's own training
 set (100 of 556 train rows carried them, T614) — read them as a format-retention check. The 24-case

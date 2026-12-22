@@ -107,3 +107,26 @@ commits.
 - Stored arms re-graded on the fixed code: w10 and w11 both `line_parity 0.88`, `terms_block 1.0`,
   `block_id_coverage` null, `schema_validity 0.88` — the numbers that must not move did not.
 - Step 5 remains: a real arm on block-50 needs a GPU window (weekday 13:00-14:00 or the weekend).
+
+## State at 2026-12-22 08:45 (step 5 graded; the stopping number is met, row closes)
+
+One GPU window (`out/ruler/t7-block-round.py`, log `out/ruler/t7-block-20261222T080434.log`,
+raw rows under `out/ruler/20261222T080434-t7-block/`), ollama `/api/chat`, temperature 0,
+`think: false`, lane stopped for the window and restored `running/healthy` with a real completion:
+
+| arm | `block_id_coverage` | failures |
+| --- | --- | --- |
+| `machinum:4b-w10-counts` (served) | **50/50** | none — every gate green |
+| `machinum:4b-w8-misc` | 50/50 | none |
+| `machinum:4b-w11-linevol` | 47/50 | `book2-c8-2`, `c15-1`, `c20-3` |
+| `machinum:4b-w8w10-soup` | 48/50 | `book2-c8-2`, `c15-1` |
+
+Step 5 asked for one real arm's coverage with its failing cases: the incumbent is 50/50, above the
+47/50 bar, so **fusion is not a product cost on this book** and the row closes on that number.
+T618's splitter keeps its unit tests and no product route.
+
+The failure that does recur is a closing-tag slip: every failing case reads
+`id 1 has no <translated>` because the reply closes the first entry `</translated>` and then
+writes `</translation>`. The three cases that trip it are the straight-quote dialogue paragraphs,
+and they trip on three different arms. Carried by T632, with the product's own block size
+(`blockLines: 6`, `docs/eval/block6-50.jsonl`, sha256 `26d6fa2b`) graded in the same session.
