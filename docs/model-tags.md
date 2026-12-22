@@ -84,6 +84,7 @@ replaces it with a block-shaped ruler.
 | `machinum:4b-w10-counts` | `misc` | `592b9c637021` | 2.6 GB | **the served incumbent** — count supervision at N 6/10/15 | count slice, 378 rows (T597) | the w10 config -> merge -> Q4_K_S, host quantize |
 | `machinum:4b-w8w10-soup` | `misc` | `a37ac1a1150a` | 2.6 GB | rank-32 average of the w8 and w10 deltas; measured loser, 10/18 (T602) | w8 + w10 | `scripts/soup_adapters.py --rank 32`, then merge |
 | `machinum:4b-w11-linevol` | `misc` | `4e0ee327c561` | 2.6 GB | translate supervised x4; measured loser — identical six parity failures to w10 (T615) | w10 slice with `book1-parallel-v3` x4, 688 train rows | `configs/machinum-4b-w11-linevol.local.yaml` -> merge -> host Q4_K_S |
+| `machinum:4b-w12-held` | `misc` | `f81f05b2982f` | 2.6 GB | first arm the 24-case summarize ruler really holds out; measured loser — `item_count` 20/24, R6 20/24, schema 18/24 against w10's 24/24, 22/24, 22/24 (T631, T634) | w10 slice with `exclude_context_markers` for chapters 4, 8, 11, 12, 16, 17, 19, 21; train 422 / val 33 | `configs/machinum-4b-w12-held.local.yaml` -> merge -> host Q4_K_S |
 
 `machinum:4b-fullseq` carries the same digest as `machinum:4b` — two tags, one set of weights.
 `machinum:4b-cov2` is an earlier experiment and is not part of this comparison.
