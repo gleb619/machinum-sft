@@ -136,5 +136,9 @@ the loop on the main tree, not taken from the child's report:
 Stage 2 (paired 0xE3–0xED `logit_bias` ban on the leaking tag through `llama-server`) is untouched:
 it needs a GPU window. The row stays `In Progress`.
 
+- 2026-12-22 10:05: still `In Progress`; the day's GPU job went to the w12-held train, so the
+  paired ban arm is the next 13:00-14:00 window ask (50 cases x2 arms, ~7 min of decode plus the
+  lane stop and restore).
+
 
 <!-- provenance: measured 2026-12-14 over 290 out/**/*.jsonl files and src/msft/{metrics,evaluate,protocols}.py; source note docs/material/notes/2026-12-13/ru-articles-1119024-1126e7e7.md -->

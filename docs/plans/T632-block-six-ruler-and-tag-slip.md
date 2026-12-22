@@ -51,3 +51,14 @@ the one defect class the 3-id ruler already shows.
 
 - `docs/eval/block6-50.jsonl` is tracked and both rounds are quoted with their command.
 - The tag-slip class is either fixed or carried by a named row with its evidence.
+
+## Closed 2026-12-22 10:05 — the tag slip is a gate artifact, not a model loss
+
+The product's `blockReplyEntries` ends the `<translated>` value at any closing tag; run on the
+three w11 replies it returns 3 entries each with clean values, no `</translation>` in the text.
+`_check_block_id_coverage` required a literal `</translated>`, so it failed replies the product
+parses. `_TRANSLATED_RE` now mirrors the product (test
+`test_block_id_coverage_accepts_a_mistyped_closing_tag`). Re-graded stored predictions:
+w11-linevol 47/50 -> 50/50, w8w10-soup 48/50 -> 50/50; w10, w8 and the three block6 arms stay
+50/50. All four arms cover every id at 3 and 6 ids; the "translate weight costs the block
+format" bullet in `docs/run-2026-12-22.md` §1 is withdrawn. T632 Done.

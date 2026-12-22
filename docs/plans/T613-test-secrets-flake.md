@@ -54,3 +54,11 @@ commit that carries the fix.
 
 No GPU, no network. Do not relax the assertion and do not delete the test: the assertion is the
 contract that caught a real leak once. No commit from the agent; the loop gates and commits.
+
+## Resolved 2026-12-22 10:05 — the ciphertext, not another test, contained "new"
+
+The assertion was `"new" not in text.replace("enc:v1:", "")`. A Fernet token is ~98 base64
+characters, so a three-letter plaintext occurs inside it by chance (~1e-3 per run per value); the
+failing run's HF_TOKEN ends `VbV_OvGak8new==`. No test leaves state in the module. The test now
+parses the written file, asserts each value starts with `enc:v1:` and decrypts back to its
+plaintext, which is deterministic and checks the actual contract. Row Done.
