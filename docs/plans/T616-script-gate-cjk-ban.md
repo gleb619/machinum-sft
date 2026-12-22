@@ -175,5 +175,13 @@ sent `temperature 0`, `seed 7`, `max_tokens 4096`, `reasoning_effort none` and t
 map in the banned arm, and omitted `logit_bias` in the unbanned arm. The w4-mixed blob is
 516 778 592 B (the 0.8B w4 arm, not a 4B); `/var2` shows 223 GB free.
 
+Window bound (`out/ruler/t616-ban-round.py --deadline-hhmm`, default `13:50`, 2026-12-22 12:32):
+both arms stop starting new cases at that local cut-off, so the container removal and the lane
+restore stay inside the 13:00-14:00 window. A cut-off already past exits before any ssh. Re-proved
+offline: 5/5 rows with `lines_at_call [0,1,2,3,4]`, 3-of-5 consecutive-error abort, past deadline
+asks nothing. Box re-checked at 12:22: ban list `66394/248320` (459 886 B), blob 516 778 592 B,
+`llama.cpp:server-cuda` present, `:18099` free, `vllm-coder` `Up (healthy)`, GPU line with
+`pending 0 running 0`.
+
 
 <!-- provenance: measured 2026-12-14 over 290 out/**/*.jsonl files and src/msft/{metrics,evaluate,protocols}.py; source note docs/material/notes/2026-12-13/ru-articles-1119024-1126e7e7.md -->
