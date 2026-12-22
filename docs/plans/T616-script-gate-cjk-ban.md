@@ -168,7 +168,7 @@ container and restore the lane with a real completion in `finally`.
 
 Box left as found after the preflight (`t616-probe` removed, `vllm-coder` never stopped).
 
-Stub proof of the round script (`out/ruler/t616-round-offline.py`, 2026-12-22 11:15):
+Stub proof of the round script (`out/ruler/t616-round-offline.py`, 2026-12-22 11:11):
 `run_arm` against a local stub on :18099 wrote rows with 0, 1, 2, 3 and 4 lines on disk before
 each call (5/5 rows), aborted at 3 of 5 on consecutive 500s, asked nothing past the deadline,
 sent `temperature 0`, `seed 7`, `max_tokens 4096`, `reasoning_effort none` and the logit_bias
