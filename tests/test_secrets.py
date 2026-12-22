@@ -80,8 +80,16 @@ def test_write_env_values_merges_and_is_private(tmp_path: Path) -> None:
     text = target.read_text(encoding="utf-8")
     assert actions == {"HF_TOKEN": "updated", "PLAIN_NAME": "added"}
     assert "# keep" in text and "OTHER=one" in text
-    assert "HF_TOKEN=enc:v1:" in text and "PLAIN_NAME=enc:v1:" in text
-    assert "new" not in text.replace("enc:v1:", "")
+    stored = {
+        name: value
+        for line in text.splitlines()
+        if not line.startswith("#") and "=" in line
+        for name, value in [line.split("=", 1)]
+    }
+    assert stored["HF_TOKEN"].startswith(secrets.ENV_PREFIX)
+    assert stored["PLAIN_NAME"].startswith(secrets.ENV_PREFIX)
+    assert secrets.decrypt(stored["HF_TOKEN"]) == "new"
+    assert secrets.decrypt(stored["PLAIN_NAME"]) == "v"
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
 
 
