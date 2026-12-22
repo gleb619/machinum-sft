@@ -48,7 +48,7 @@ Outcome = tuple[bool | None, str]
 
 _RESULT_RE = re.compile(r"<result\b[^>]*>(.*?)</result>", re.S)
 _ID_RE = re.compile(r"<id>\s*(\d+)\s*</id>")
-_TRANSLATED_RE = re.compile(r"<translated>(.*?)</translated>", re.S)
+_TRANSLATED_RE = re.compile(r"<translated>(.*?)(?:</[a-z][\w-]*>|$)", re.S | re.I)
 _TERMS_RE = re.compile(r"<terms>\s*(.*?)\s*</terms>", re.S)
 # The product's `cleanTranslation` strips reasoning and report markup before counting lines.
 _THINK_TERMINATED_RE = re.compile(r"<think[\s\S]*?</think>", re.I)

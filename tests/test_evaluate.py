@@ -800,6 +800,16 @@ def test_block_id_coverage_fails_a_missing_translated() -> None:
     assert _check_block_id_coverage(reply, [1, 2, 3]) == (False, "id 2 has no <translated>")
 
 
+def test_block_id_coverage_accepts_a_mistyped_closing_tag() -> None:
+    """The product ends a `<translated>` value at any closing tag; score that shape."""
+    reply = (
+        "<result><id>1</id><translated>Один.</translation></result>\n"
+        "<result><id>2</id><translated>Два.</translation></result>\n"
+        "<result><id>3</id><translated>Три.</translation></result>"
+    )
+    assert _check_block_id_coverage(reply, [1, 2, 3]) == (True, "3/3 id(s) covered")
+
+
 def test_block_id_coverage_fails_a_non_list_expected_ids() -> None:
     reply = block_reply([(1, "Один.")])
     ok, detail = _check_block_id_coverage(reply, "1,2,3")
