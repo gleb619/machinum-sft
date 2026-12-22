@@ -489,13 +489,24 @@ def test_summary_ratio_is_skipped_without_body_words(tmp_path: Path) -> None:
 
 
 def test_summary_ratio_measures_json_notes_reply_by_its_own_words(tmp_path: Path) -> None:
-    """A `{"notes": [...]}` reply is word-counted like any other reply text, not by its items."""
-    row = record(
-        '{"notes": ["a b c"]}', PLAIN_PROMPT, task="summarize", body_words=12
-    )
+    """A `{"notes": [...]}` reply is word-counted on its note strings, not on its JSON syntax."""
+    row = record('{"notes": ["a b c"]}', PLAIN_PROMPT, task="summarize", body_words=12)
     gate = by_gate(run_gates(write_predictions(tmp_path, [row])))["summary_ratio"]
+    assert gate.passed is True
+    assert "0.250 of body (cap 0.25)" in gate.detail
+    tighter = record('{"notes": ["a b c"]}', PLAIN_PROMPT, task="summarize", body_words=11)
+    gate = by_gate(run_gates(write_predictions(tmp_path, [tighter])))["summary_ratio"]
     assert gate.passed is False
-    assert "0.333 of body (cap 0.25)" in gate.detail
+    assert "0.273 of body (cap 0.25)" in gate.detail
+
+
+def test_summary_ratio_does_not_count_bullet_markers_as_words(tmp_path: Path) -> None:
+    """The product strips the leading `- ` before R6, so a 6-word list on 24 words is at the cap."""
+    reply = "- a b c\n- d e f"
+    row = record(reply, PLAIN_PROMPT, task="summarize", body_words=24, expected_lines=2)
+    gate = by_gate(run_gates(write_predictions(tmp_path, [row])))["summary_ratio"]
+    assert gate.passed is True
+    assert "0.250 of body (cap 0.25)" in gate.detail
 
 
 @pytest.mark.parametrize("task", ["translate", "ner", "proofread", "typofix"])

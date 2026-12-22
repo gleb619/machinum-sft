@@ -62,6 +62,7 @@ _TERM_TAG_RE = re.compile(r'<term id="[^"]*">([\s\S]*?)</term>')
 _PROPERTIES_RE = re.compile(r"^\s*(\d+)\s*=(.*)$")
 #: One markdown list item, the three markers `metrics._BULLET_RE` accepts (`- `, `* `, `1. `).
 _ITEM_RE = re.compile(r"^(?:[-*]\s+|\d{1,3}\.\s+)")
+_ITEM_MARKER_RE = re.compile(r"^\s*(?:[-*]\s+|\d{1,3}\.\s+)")
 _FENCE_RE = re.compile(r"```|~~~")
 _META_RE = re.compile(
     r"переводится как|список терминов|на русский язык|было переведено|не в словаре"
@@ -379,6 +380,26 @@ def _check_item_count(reply: str, expected: Any) -> Outcome:
     return True, f"{counted} item(s)"
 
 
+def _summary_words(reply: str) -> int:
+    """The prose words of a summary reply: list markers and JSON syntax are not words.
+
+    The product strips the leading `- ` before it counts (`writeSummaries`, R6), so counting
+    markers here marked a reply over the cap that the product accepts.
+    """
+    stripped, _ = _split_terms(reply)
+    try:
+        parsed = json.loads(_without_code_fence(stripped))
+    except json.JSONDecodeError:
+        parsed = None
+    if isinstance(parsed, dict) and isinstance(parsed.get("notes"), list):
+        notes = [str(note) for note in parsed["notes"] if isinstance(note, str)]
+        return sum(len(note.split()) for note in notes)
+    text = _clean_reply(reply)
+    return sum(
+        len(_ITEM_MARKER_RE.sub("", line).split()) for line in text.splitlines() if line.strip()
+    )
+
+
 def _check_summary_ratio(reply: str, body_words: Any) -> Outcome:
     """Fail a summary whose word count exceeds 25 % of the chapter body's word count.
 
@@ -387,7 +408,7 @@ def _check_summary_ratio(reply: str, body_words: Any) -> Outcome:
     """
     if not isinstance(body_words, int) or isinstance(body_words, bool) or body_words <= 0:
         return None, "body_words not set"
-    ratio = len(_clean_reply(reply).split()) / body_words
+    ratio = _summary_words(reply) / body_words
     detail = f"{ratio:.3f} of body (cap {SUMMARY_RATIO_CAP})"
     return ratio <= SUMMARY_RATIO_CAP, detail
 
