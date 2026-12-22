@@ -140,5 +140,33 @@ it needs a GPU window. The row stays `In Progress`.
   paired ban arm is the next 13:00-14:00 window ask (50 cases x2 arms, ~7 min of decode plus the
   lane stop and restore).
 
+## Stage 2 preflight, 2026-12-22 10:30 — offline, lane untouched
+
+Ban list from our own GGUF (`out/ruler/t616-ban-ids.py` on the box, blob
+`sha256-41c5ece5…0361`): `vocab=248320 banned=66394 json_bytes=459886`, tokens decoded with the
+GPT-2 byte-unicode mapping plus `<0xNN>` byte-fallback tokens. Not the article's ids.
+
+A CPU-only `llama-server` (`-ngl 0`, no `--gpus`, port 18099, health after 6 s) proved the rest:
+
+- `/detokenize` [98621, 189163, 118504, 139819, 112769] → `设置込ま大明已满观测` (leak class);
+  allowed sample [52382, 53895, 75296, 198865, 52185] → ` conex_HDR Fighters্কMutation` (clean).
+- `reasoning_effort: "none"` returns `content` with no `reasoning_content`; without it the
+  template emits `Thinking Process:` (the ollama `think: false` equivalent).
+- `logit_bias` `{"9419": -100}` (token id of `Hello`, `/tokenize`) changed the deterministic
+  reply for "Repeat exactly: Hello"; the list-of-pairs `[[9419, -100]]` and `[[9419, false]]`
+  shapes changed it the same way. The round sends the OpenAI map shape.
+
+`out/ruler/t616-ban-round.py` is the window: stop `vllm-coder`, serve the blob with `--gpus all
+-ngl 99 -c 8192 --jinja` on port 18099, verify the five-plus-five `/detokenize` sample, run the
+50 cases unbanned then banned (temperature 0, seed 7, max_tokens 4096, `reasoning_effort none`,
+one row per case, abort at 3 consecutive errors), `msft eval --execute` both files, remove the
+container and restore the lane with a real completion in `finally`.
+
+```bash
+.venv/bin/python -I out/ruler/t616-ban-round.py --execute
+```
+
+Box left as found after the preflight (`t616-probe` removed, `vllm-coder` never stopped).
+
 
 <!-- provenance: measured 2026-12-14 over 290 out/**/*.jsonl files and src/msft/{metrics,evaluate,protocols}.py; source note docs/material/notes/2026-12-13/ru-articles-1119024-1126e7e7.md -->
